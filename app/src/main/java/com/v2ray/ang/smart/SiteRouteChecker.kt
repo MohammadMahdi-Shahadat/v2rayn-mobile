@@ -11,7 +11,12 @@ import kotlinx.coroutines.delay
 interface SiteCheckEnvironment {
     fun currentRoutes(): List<SiteRoute>
     fun allowDirectForForeign(): Boolean
-    suspend fun probeProxy(host: String, port: Int): ProbeOutcome
+
+    /** Over the running tunnel, exactly as an app would get there. */
+    suspend fun probeTunnel(host: String, port: Int): ProbeOutcome
+
+    /** Over the selected server, even when a rule would send the site direct. */
+    suspend fun probeSelectedServer(host: String, port: Int): ProbeOutcome
     suspend fun probeDirect(host: String, port: Int): ProbeOutcome
     suspend fun probeOtherServers(host: String, port: Int): List<ServerOutcome>
     suspend fun isInIran(outcome: ProbeOutcome): Boolean
@@ -76,12 +81,12 @@ class SiteRouteChecker(
         val known = SiteRoutes.find(environment.currentRoutes(), host)
         if (known != null && !known.auto) return CheckResult.SKIPPED
 
-        val current = if (currentlyDirect) environment.probeDirect(host, port) else environment.probeProxy(host, port)
+        val current = if (currentlyDirect) environment.probeDirect(host, port) else environment.probeTunnel(host, port)
         if (current.works) return CheckResult.FINE
 
         val decision = if (currentlyDirect) {
             if (!environment.directIsHealthy()) return CheckResult.NETWORK_DOWN
-            val proxy = environment.probeProxy(host, port)
+            val proxy = environment.probeSelectedServer(host, port)
             val servers = if (proxy.works) emptyList() else environment.probeOtherServers(host, port)
             SiteDecider.afterDirectFailure(proxy, servers)
         } else {

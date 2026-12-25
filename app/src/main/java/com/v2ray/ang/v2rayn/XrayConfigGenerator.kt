@@ -602,6 +602,39 @@ class XrayConfigGenerator(private val context: GeneratorContext) {
 
         fun toText(config: JsonObject): String = gson.toJson(config)
 
+        /**
+         * One local listener per server, like v2rayN's speed test config. Several servers can then
+         * be compared inside a single core instance. Servers keep the order of [ports].
+         */
+        fun probeConfig(nodes: List<OutboundNode>, ports: List<Int>, user: String, pass: String): JsonObject {
+            require(nodes.size == ports.size)
+            val inbounds = ArrayList<JsonObject>()
+            val outbounds = ArrayList<JsonObject>()
+            val rules = ArrayList<JsonObject>()
+            nodes.forEachIndexed { index, node ->
+                // Chains and single servers are supported; a group would need its own balancer.
+                val tag = "probe-$index"
+                val built = XrayConfigGenerator(GeneratorContext(node, null, SimpleDnsItem(), GeneratorSettings())).buildNode(node, tag)
+                if (built.isEmpty()) return@forEachIndexed
+                inbounds.add(obj("tag" to "in-$index", "listen" to Tags.LOOPBACK, "port" to ports[index], "protocol" to "mixed",
+                    "settings" to JsonObject().apply {
+                        addProperty("auth", "password")
+                        add("accounts", listOf(obj("user" to user, "pass" to pass)).toJsonArray())
+                    }))
+                outbounds.addAll(built)
+                rules.add(obj("inboundTag" to listOf("in-$index"), "outboundTag" to tag))
+            }
+            return obj("log" to obj("loglevel" to "none"), "inbounds" to inbounds.toJsonArray(),
+                "outbounds" to outbounds.toJsonArray(), "routing" to obj("domainStrategy" to Tags.AS_IS, "rules" to rules.toJsonArray()))
+        }
+
+        /** Outbounds only: the core library drops everything else when it measures a delay. */
+        fun delayConfig(node: OutboundNode): JsonObject {
+            val built = XrayConfigGenerator(GeneratorContext(node, null, SimpleDnsItem(), GeneratorSettings())).buildNode(node, Tags.PROXY)
+            if (built.isEmpty()) throw ConfigGenerationException("The server has no usable outbound")
+            return obj("log" to obj("loglevel" to "none"), "outbounds" to built.toJsonArray())
+        }
+
         /** Global.PredefinedHosts of v2rayN. */
         val PREDEFINED_HOSTS: Map<String, List<String>> = linkedMapOf(
             "dns.google" to listOf("8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844"),

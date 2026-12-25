@@ -2,8 +2,6 @@ package com.v2ray.ang.handler
 
 import android.content.Context
 import android.content.res.AssetManager
-import android.os.Build
-import android.text.TextUtils
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.ANG_PACKAGE
 import com.v2ray.ang.AppConfig.DEFAULT_SUBSCRIPTION_ID
@@ -11,13 +9,9 @@ import com.v2ray.ang.AppConfig.GEOIP_PRIVATE
 import com.v2ray.ang.AppConfig.GEOSITE_PRIVATE
 import com.v2ray.ang.AppConfig.TAG_DIRECT
 import com.v2ray.ang.AppConfig.VPN
-import com.v2ray.ang.dto.V2rayConfig
 import com.v2ray.ang.dto.entities.ProfileEntry
-import com.v2ray.ang.dto.entities.RulesetItem
 import com.v2ray.ang.dto.entities.SubscriptionItem
-import com.v2ray.ang.dto.entities.ensureUniqueIds
 import com.v2ray.ang.enums.EConfigType
-import com.v2ray.ang.enums.RoutingType
 import com.v2ray.ang.enums.VpnInterfaceAddressConfig
 import com.v2ray.ang.extension.moveItem
 import com.v2ray.ang.handler.MmkvManager.decodeAllServerList
@@ -38,167 +32,24 @@ object SettingsManager {
     fun initApp(context: Context) {
         ensureDefaultSettings()
         //ensureDefaultSubscription()
-        initRoutingRulesets(context)
+        V2rayNSettings.initRouting(context)
+        initLocalProxyPassword()
         migrateServerListToSubscriptions()
         migrateHysteria2PinSHA256()
         migrateProxyChainProfileList()
     }
 
     /**
-     * Initialize routing rulesets.
-     * @param context The application context.
+     * Whether private addresses stay outside the VPN interface.
+     * "1" is always, "2" is never, anything else follows the active rule set.
      */
-    private fun initRoutingRulesets(context: Context) {
-        val exist = MmkvManager.decodeRoutingRulesets()
-        if (exist.isNullOrEmpty()) {
-            val rulesetList = getPresetRoutingRulesets(context)
-            MmkvManager.encodeRoutingRulesets(rulesetList)
+    fun routingBypassesLan(): Boolean = when (MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_BYPASS_LAN, AppConfig.DEFAULT_VPN_BYPASS_LAN)) {
+        "1" -> true
+        "2" -> false
+        else -> V2rayNSettings.activeRouting()?.rules.orEmpty().any { rule ->
+            rule.enabled && rule.process.isNullOrEmpty() && rule.outboundTag == TAG_DIRECT &&
+                (rule.domain?.contains(GEOSITE_PRIVATE) == true || rule.ip?.contains(GEOIP_PRIVATE) == true)
         }
-    }
-
-    /**
-     * Get preset routing rulesets.
-     * @param context The application context.
-     * @param type The routing preset type.
-     * @return A mutable list of RulesetItem.
-     */
-    private fun getPresetRoutingRulesets(context: Context, type: RoutingType = RoutingType.WHITE): MutableList<RulesetItem>? {
-        val assets = Utils.readTextFromAssets(context, type.fileName)
-        if (TextUtils.isEmpty(assets)) {
-            return null
-        }
-
-        return JsonUtil.fromJsonSafe(assets, Array<RulesetItem>::class.java)?.toMutableList()
-    }
-
-    /**
-     * Reset routing rulesets from presets.
-     * @param context The application context.
-     * @param type The routing preset type.
-     * @return The saved rules, including locked entries, or null on failure.
-     */
-    fun resetRoutingRulesetsFromPresets(context: Context, type: RoutingType): List<RulesetItem>? {
-        val rulesetList = getPresetRoutingRulesets(context, type) ?: return null
-        return resetRoutingRulesetsCommon(rulesetList)
-    }
-
-    /**
-     * Reset routing rulesets.
-     * @param content The content of the rulesets.
-     * @return The saved rules, including locked entries, or null on failure.
-     */
-    fun resetRoutingRulesets(content: String?): List<RulesetItem>? {
-        if (content.isNullOrEmpty()) {
-            return null
-        }
-
-        try {
-            val rulesetList = JsonUtil.fromJsonSafe(content, Array<RulesetItem>::class.java)?.toMutableList()
-            if (rulesetList.isNullOrEmpty()) {
-                return null
-            }
-
-            return resetRoutingRulesetsCommon(rulesetList)
-        } catch (e: Exception) {
-            LogUtil.e(ANG_PACKAGE, "Failed to reset routing rulesets", e)
-            return null
-        }
-    }
-
-    /**
-     * Common method to reset routing rulesets.
-     * @param rulesetList The list of rulesets.
-     */
-    private fun resetRoutingRulesetsCommon(rulesetList: MutableList<RulesetItem>): List<RulesetItem>? {
-        val rulesetNew: MutableList<RulesetItem> = mutableListOf()
-        MmkvManager.decodeRoutingRulesets()?.forEach { key ->
-            if (key.locked == true) {
-                rulesetNew.add(key)
-            }
-        }
-
-        rulesetNew.addAll(rulesetList)
-        rulesetNew.ensureUniqueIds()
-        return if (MmkvManager.encodeRoutingRulesets(rulesetNew)) rulesetNew else null
-    }
-
-    /**
-     * Get a routing ruleset by index.
-     * @param index The index of the ruleset.
-     * @return The RulesetItem.
-     */
-    fun getRoutingRuleset(index: Int): RulesetItem? {
-        if (index < 0) return null
-
-        val rulesetList = MmkvManager.decodeRoutingRulesets()
-        if (rulesetList.isNullOrEmpty()) return null
-
-        return rulesetList[index]
-    }
-
-    /**
-     * Save a routing ruleset.
-     * @param index The index of the ruleset.
-     * @param ruleset The RulesetItem to save.
-     */
-    fun saveRoutingRuleset(index: Int, ruleset: RulesetItem?) {
-        if (ruleset == null) return
-
-        var rulesetList = MmkvManager.decodeRoutingRulesets()
-        if (rulesetList.isNullOrEmpty()) {
-            rulesetList = mutableListOf()
-        }
-
-        if (index < 0 || index >= rulesetList.count()) {
-            rulesetList.add(0, ruleset)
-        } else {
-            rulesetList[index] = ruleset
-        }
-        MmkvManager.encodeRoutingRulesets(rulesetList)
-    }
-
-    /**
-     * Remove a routing ruleset by index.
-     * @param index The index of the ruleset.
-     */
-    fun removeRoutingRuleset(index: Int) {
-        if (index < 0) return
-
-        val rulesetList = MmkvManager.decodeRoutingRulesets()
-        if (rulesetList.isNullOrEmpty()) return
-
-        rulesetList.removeAt(index)
-        MmkvManager.encodeRoutingRulesets(rulesetList)
-    }
-
-    /**
-     * Check if routing rulesets bypass LAN.
-     * @return True if bypassing LAN, false otherwise.
-     */
-    fun routingRulesetsBypassLan(): Boolean {
-        val vpnBypassLan = MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_BYPASS_LAN, AppConfig.DEFAULT_VPN_BYPASS_LAN)
-        if (vpnBypassLan == "1") {
-            return true
-        } else if (vpnBypassLan == "2") {
-            return false
-        }
-
-        val guid = MmkvManager.getSelectServer() ?: return false
-        val config = decodeServerConfig(guid) ?: return false
-        if (config.configType == EConfigType.CUSTOM) {
-            val raw = MmkvManager.decodeServerRaw(guid) ?: return false
-            val v2rayConfig = JsonUtil.fromJsonSafe(raw, V2rayConfig::class.java)
-            val exist = v2rayConfig?.routing?.rules?.filter { it.process.isNullOrEmpty() && it.outboundTag == TAG_DIRECT }?.any {
-                it.domain?.contains(GEOSITE_PRIVATE) == true || it.ip?.contains(GEOIP_PRIVATE) == true
-            }
-            return exist == true
-        }
-
-        val rulesetItems = MmkvManager.decodeRoutingRulesets()
-        val exist = rulesetItems?.filter { it.appliesToAllApps && it.outboundTag == TAG_DIRECT }?.any {
-            it.domain?.contains(GEOSITE_PRIVATE) == true || it.ip?.contains(GEOIP_PRIVATE) == true
-        }
-        return exist == true
     }
 
     /**
@@ -423,14 +274,6 @@ object SettingsManager {
     }
 
     /**
-     * Check if HEV TUN is being used.
-     * @return True if HEV TUN is used, false otherwise.
-     */
-    fun isUsingHevTun(): Boolean {
-        return MmkvManager.decodeSettingsBool(AppConfig.PREF_USE_HEV_TUNNEL, true)
-    }
-
-    /**
      * Check if VPN mode is enabled.
      * @return True if VPN mode is enabled, false otherwise.
      */
@@ -440,32 +283,23 @@ object SettingsManager {
     }
 
     /**
-     * Check if a root (system-wide) run mode is selected.
+     * App rules need the VPN interface of the core, because only there the owner of a connection
+     * is known. Android 10 is required as well, which is the minimum version of this app.
      */
-    fun isRootMode(): Boolean {
-        return MmkvManager.decodeSettingsBool(AppConfig.PREF_ROOT_MODE_ENABLE, false)
-    }
+    fun canUseProcessRouting(): Boolean = isVpnMode()
 
     /**
-     *  Check if process routing can be used.
+     * Other apps can reach ports on 127.0.0.1, so the local proxy gets a random password once.
+     * The user can see, change or clear it in the settings.
      */
-    fun canUseProcessRouting(): Boolean {
-        // Android 10+
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return false
-        }
-
-        // Must xray tun
-        if (isUsingHevTun()) {
-            return false
-        }
-
-        // Must have route only enabled
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false) == false) {
-            return false
-        }
-
-        return true
+    private fun initLocalProxyPassword() {
+        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_LOCAL_PROXY_SECURED, false)) return
+        val alphabet = ('a'..'z') + ('0'..'9')
+        val random = java.security.SecureRandom()
+        fun word(length: Int) = (1..length).map { alphabet[random.nextInt(alphabet.size)] }.joinToString("")
+        MmkvManager.encodeSettings(AppConfig.PREF_SOCKS_USERNAME, word(8))
+        MmkvManager.encodeSettings(AppConfig.PREF_SOCKS_PASSWORD, word(20))
+        MmkvManager.encodeSettings(AppConfig.PREF_LOCAL_PROXY_SECURED, true)
     }
 
     /**
@@ -481,7 +315,6 @@ object SettingsManager {
         ensureDefaultValue(AppConfig.PREF_DOMESTIC_DNS, AppConfig.DNS_DIRECT)
         ensureDefaultValue(AppConfig.PREF_DELAY_TEST_URL, AppConfig.DELAY_TEST_URL)
         ensureDefaultValue(AppConfig.PREF_IP_API_URL, AppConfig.IP_API_URL)
-        ensureDefaultValue(AppConfig.PREF_HEV_TUNNEL_RW_TIMEOUT, AppConfig.HEVTUN_RW_TIMEOUT)
         ensureDefaultValue(AppConfig.PREF_FRAGMENT_LENGTH, "50-100")
         ensureDefaultValue(AppConfig.PREF_FRAGMENT_INTERVAL, "10-20")
         ensureDefaultValue(AppConfig.PREF_FRAGMENT_MAXSPLIT, "10")

@@ -21,7 +21,8 @@ class SmartLogicTest {
         var serverProbes = 0
         override fun currentRoutes() = routes
         override fun allowDirectForForeign() = allow
-        override suspend fun probeProxy(host: String, port: Int) = proxy
+        override suspend fun probeTunnel(host: String, port: Int) = proxy
+        override suspend fun probeSelectedServer(host: String, port: Int) = proxy
         override suspend fun probeDirect(host: String, port: Int) = direct
         override suspend fun probeOtherServers(host: String, port: Int) = servers.also { serverProbes++ }
         override suspend fun isInIran(outcome: ProbeOutcome) = iran

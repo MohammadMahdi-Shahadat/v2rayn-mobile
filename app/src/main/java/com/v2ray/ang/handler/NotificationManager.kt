@@ -16,6 +16,7 @@ import com.v2ray.ang.core.CoreServiceManager
 import com.v2ray.ang.dto.entities.ProfileItem
 import com.v2ray.ang.extension.delay
 import com.v2ray.ang.extension.toSpeedString
+import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.helper.NotificationHelper
 import com.v2ray.ang.ui.mobile.main.MainActivity
 import com.v2ray.ang.util.LogUtil
@@ -33,6 +34,17 @@ object NotificationManager {
     private const val NOTIFICATION_PENDING_INTENT_RESTART_V2RAY = 2
     private const val NOTIFICATION_ICON_THRESHOLD = 3000
     private const val QUERY_INTERVAL_MS = 3000L
+    private const val LIVE_INTERVAL_MS = 1000L
+
+    /** While the app is on screen its live chart gets a sample every second. */
+    @Volatile
+    private var uiVisible = false
+
+    fun setUiVisible(visible: Boolean) {
+        uiVisible = visible
+    }
+
+    private fun interval() = if (uiVisible) LIVE_INTERVAL_MS else QUERY_INTERVAL_MS
 
     private var lastQueryTime = 0L
     private var mBuilder: NotificationCompat.Builder? = null
@@ -44,7 +56,7 @@ object NotificationManager {
      * @param currentConfig The current profile configuration.
      */
     fun startSpeedNotification() {
-        if (MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED) != true) return
+        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED, true)) return
         if (speedNotificationJob != null || CoreServiceManager.isRunning() == false) return
 
         var lastZeroSpeed = false
@@ -52,7 +64,7 @@ object NotificationManager {
         speedNotificationJob = CoroutineScope(Dispatchers.IO).launch {
             while (isActive) {
                 lastZeroSpeed = updateSpeedNotificationOnce(lastZeroSpeed)
-                delay(QUERY_INTERVAL_MS)
+                delay(interval())
             }
         }
     }
@@ -93,7 +105,7 @@ object NotificationManager {
 
         mBuilder = NotificationCompat.Builder(service, channelId)
             .setSmallIcon(R.drawable.ic_stat_name)
-            .setContentTitle(currentConfig?.remarks ?: service.getString(R.string.app_name))
+            .setContentTitle(currentConfig?.remarks?.ifBlank { null } ?: service.getString(R.string.app_name))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setShowWhen(false)
@@ -231,12 +243,8 @@ object NotificationManager {
         val queryTime = System.currentTimeMillis()
         val sinceLastQueryIn = (queryTime - lastQueryTime)
 
-        // If the query interval is too short, skip this round to avoid excessive CPU usage
-        if (sinceLastQueryIn < QUERY_INTERVAL_MS) {
-            LogUtil.w(AppConfig.TAG, "Query interval too short: ${sinceLastQueryIn}ms, skipping")
-            lastQueryTime = queryTime
-            return lastZeroSpeed
-        }
+        // The counters are reset by every query, so a round that comes too early is simply skipped.
+        if (sinceLastQueryIn < LIVE_INTERVAL_MS / 2) return lastZeroSpeed
         val sinceLastQueryInSeconds = sinceLastQueryIn / 1000.0
 
         var proxyUplink = 0L
@@ -266,6 +274,12 @@ object NotificationManager {
         val proxyTotal = proxyUplink + proxyDownlink
         val directTotal = directUplink + directDownlink
         val zeroSpeed = proxyTotal + directTotal == 0L
+        if (uiVisible) getService()?.let { service ->
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_SPEED_SAMPLE, longArrayOf(
+                ((proxyUplink + directUplink) / sinceLastQueryInSeconds).toLong(),
+                ((proxyDownlink + directDownlink) / sinceLastQueryInSeconds).toLong(),
+            ))
+        }
         if (!zeroSpeed || !lastZeroSpeed) {
             val text = StringBuilder()
             appendSpeedString(

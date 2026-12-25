@@ -27,7 +27,9 @@ import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.service.DialerNativeService
 import com.v2ray.ang.service.DialerWebviewService
+import com.v2ray.ang.service.ConnectionAlerts
 import com.v2ray.ang.service.NetworkMonitor
+import com.v2ray.ang.service.SmartController
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
@@ -56,6 +58,11 @@ object CoreServiceManager {
 
     @Volatile
     private var isReloading = false
+
+    /** True from the moment the user (or a failure) stops the service until the next start. */
+    @Volatile
+    private var stopRequested = false
+    private val reloadLock = Any()
 
     /** Tun descriptor the core was started with, null in the proxy only and root run modes. */
     private var currentVpnInterface: ParcelFileDescriptor? = null
@@ -101,7 +108,9 @@ object CoreServiceManager {
         }
 
         try {
+            stopRequested = false
             doStartCoreLoop(service, vpnInterface)
+            ConnectionAlerts.onConnected(service)
             return true
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
@@ -130,25 +139,22 @@ object CoreServiceManager {
         val guid = MmkvManager.getSelectServer() ?: error("No server selected")
         val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
 
-        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop")
+        SmartController.prepare(config)
+        // The config holds the user's servers and keys, so it must never reach a log.
         val result = CoreConfigManager.getV2rayConfig(service, guid)
-        LogUtil.d(AppConfig.TAG, result.content)
         if (!result.status) {
             error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
         }
 
         currentConfig = config
-        var tunFd = vpnInterface?.fd ?: 0
+        val tunFd = vpnInterface?.fd ?: 0
         val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
         val dialerAddr = if (dialerMode != null) {
             "127.0.0.1:${Utils.findRandomFreePort()}"
         } else {
             ""
         }
-        if (SettingsManager.isUsingHevTun()) {
-            tunFd = 0
-        }
-
         NotificationManager.showNotification(currentConfig)
         if (dialerAddr.isNotNullEmpty()) {
             CoreNativeManager.reconcileBrowserDialer(dialerAddr)
@@ -181,6 +187,7 @@ object CoreServiceManager {
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
         }
         NotificationManager.startSpeedNotification()
+        SmartController.start(service)
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core started successfully")
     }
 
@@ -190,8 +197,11 @@ object CoreServiceManager {
      * @return True if the core was stopped successfully, false otherwise.
      */
     fun stopCoreLoop(): Boolean {
+        stopRequested = true
         connectionTestScope.coroutineContext.cancelChildren()
+        SmartController.stop()
         val service = getService() ?: return false
+        ConnectionAlerts.onDisconnected(service)
 
         networkMonitor?.unregister()
         networkMonitor = null
@@ -239,7 +249,9 @@ object CoreServiceManager {
         networkMonitor = NetworkMonitor(
             connectivity = connectivity,
             onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },
-            onHandover = { reloadCore() },
+            onHandover = {
+                if (reloadCore()) SmartController.onNetworkChanged()
+            },
         ).also { it.register() }
     }
 
@@ -252,10 +264,9 @@ object CoreServiceManager {
      *
      * @return True if the core is running again.
      */
-    private fun reloadCore(): Boolean {
-        if (isReloading) return false
+    fun reloadCore(): Boolean = synchronized(reloadLock) {
         val service = getService() ?: return false
-        if (!isRunning()) return false
+        if (stopRequested) return false
 
         return try {
             val tunFd = currentVpnInterface
@@ -266,17 +277,42 @@ object CoreServiceManager {
 
             coreController.stopLoop()
             launchCore(service, tunFd, isReload = true)
+            // A stop that arrived meanwhile found no running core, so finish it here.
+            if (stopRequested) coreController.stopLoop()
+            ConnectionAlerts.onConnected(service)
 
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
             true
         } catch (e: Exception) {
             val message = e.message?.takeUnless { it.isBlank() } ?: e.javaClass.simpleName
             LogUtil.e(AppConfig.TAG, "StartCore-Manager: Failed to reload core: $message", e)
-            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+            // The VPN interface stays open without a core behind it: traffic is blocked instead of
+            // going out directly, and the user decides whether to retry or to disconnect.
+            if (!stopRequested) ConnectionAlerts.onCoreLost(service, message)
             false
         } finally {
             isReloading = false
         }
+    }
+
+    /** Moves the running core to a new VPN interface. */
+    fun replaceInterface(fresh: ParcelFileDescriptor) {
+        currentVpnInterface = fresh
+        if (reloadCore()) getService()?.let { MessageHelper.sendMsg2UI(it, AppConfig.MSG_STATE_RUNNING, "") }
+    }
+
+    /** Delay of the running tunnel in ms, or -1. Blocks for up to about 25 seconds. */
+    fun measureTunnel(): Long {
+        for (url in listOf(SettingsManager.getDelayTestUrl(), SettingsManager.getDelayTestUrl(true))) {
+            if (!isRunning() || isReloading) return -1L
+            val delay = try {
+                coreController.measureDelay(url)
+            } catch (_: Exception) {
+                -1L
+            }
+            if (delay >= 0) return delay
+        }
+        return -1L
     }
 
     /**
@@ -412,6 +448,7 @@ object CoreServiceManager {
          */
         override fun shutdown(): Long {
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: CoreCallback shutdown")
+            if (!stopRequested && !isReloading) getService()?.let { ConnectionAlerts.onCoreLost(it, "") }
             return 0
         }
 
@@ -444,7 +481,6 @@ object CoreServiceManager {
             }
 
             if (destIP.isBlank() || destPort == 0L) {
-                LogUtil.d(AppConfig.TAG, "ProcessFinder: Find $network connection from $srcIP:$srcPort to :$destPort, (no dest)")
                 return -1L
             }
 
@@ -454,8 +490,6 @@ object CoreServiceManager {
                     InetSocketAddress(srcIP, srcPort.toInt()),
                     InetSocketAddress(destIP, destPort.toInt())
                 ).toLong()
-                LogUtil.d(AppConfig.TAG, "ProcessFinder: Find $network connection from $srcIP:$srcPort to $destIP:$destPort, uid=$uid")
-                //LogUtil.d(AppConfig.TAG, "ProcessFinder: Find $network connection from $srcIP:$srcPort to $destIP:$destPort, uid=$uid,${PackageUidResolver.uidToPackageName(uid.toString())}")
 
                 uid
             } catch (_: Exception) {
@@ -478,7 +512,10 @@ object CoreServiceManager {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val serviceControl = serviceControl?.get() ?: return
             when (intent?.getIntExtra("key", 0)) {
+                AppConfig.MSG_SMART_SETTINGS_CHANGED -> SmartController.requestReload()
+
                 AppConfig.MSG_REGISTER_CLIENT -> {
+                    NotificationManager.setUiVisible(true)
                     if (isRunning()) {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
                     } else {
@@ -487,7 +524,7 @@ object CoreServiceManager {
                 }
 
                 AppConfig.MSG_UNREGISTER_CLIENT -> {
-                    // nothing to do
+                    NotificationManager.setUiVisible(false)
                 }
 
                 AppConfig.MSG_STATE_START -> {
@@ -508,6 +545,7 @@ object CoreServiceManager {
                     val pendingResult = goAsync()
                     CoroutineScope(Dispatchers.Default).launch {
                         try {
+                            if (serviceControl.restartInPlace()) return@launch
                             serviceControl.stopService()
                             delay(500L)
                             LauncherManager.startService(serviceControl.getService())

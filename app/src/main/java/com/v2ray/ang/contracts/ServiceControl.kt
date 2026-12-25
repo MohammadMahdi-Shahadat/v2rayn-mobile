@@ -21,6 +21,12 @@ interface ServiceControl {
     fun stopService()
 
     /**
+     * Applies changed settings while the service keeps running.
+     * @return False when this service cannot do that and needs a full restart.
+     */
+    fun restartInPlace(): Boolean = false
+
+    /**
      * Protects the VPN socket.
      * @param socket The socket to protect.
      * @return True if the socket is protected, false otherwise.

@@ -51,7 +51,7 @@ class SiteProbe(
                 val next = answer.location?.let { runCatching { url.resolve(it) }.getOrNull() }
                 val follow = answer.status in 300..399 && next?.host != null && next.scheme in setOf("http", "https")
                 if (!follow) return outcome(answer, address, start)
-                url = next!!
+                url = next ?: return outcome(answer, address, start)
             }
             // A long redirect chain still means that the site answered.
             return ProbeOutcome(status = 302, millis = elapsed(start), address = address)
@@ -62,6 +62,56 @@ class SiteProbe(
         }
     }
 
+    /**
+     * Downloads [url] for at most [maxMillis] and returns bytes per second, or -1 on failure.
+     * The first moments are left out, because TCP is still speeding up then.
+     */
+    fun measureDownload(url: String, proxy: ProxyEndpoint?, maxMillis: Long, isCancelled: () -> Boolean = { false }): Long {
+        var target = runCatching { URI(url) }.getOrNull()?.takeIf { it.host != null } ?: return -1
+        try {
+            repeat(MAX_REDIRECTS) {
+                open(target, proxy).use { connection ->
+                    val next = connection.headers["location"]?.let { runCatching { target.resolve(it) }.getOrNull() }
+                    if (connection.status in 300..399 && next?.host != null) {
+                        target = next
+                        return@use
+                    }
+                    if (connection.status != 200) return -1
+                    return readForSpeed(connection.input, maxMillis, isCancelled)
+                }
+            }
+        } catch (_: IOException) {
+            return -1
+        } catch (_: IllegalArgumentException) {
+            return -1
+        }
+        return -1
+    }
+
+    private fun readForSpeed(input: InputStream, maxMillis: Long, isCancelled: () -> Boolean): Long {
+        val buffer = ByteArray(64 * 1024)
+        val start = System.nanoTime()
+        var total = 0L
+        var warmUpBytes = 0L
+        var warmUpEnd = start
+        while (elapsed(start) < maxMillis && !isCancelled()) {
+            val count = try { input.read(buffer) } catch (_: IOException) { -1 }
+            if (count < 0) break
+            total += count
+            if (elapsed(start) < WARM_UP_MS) {
+                warmUpBytes = total
+                warmUpEnd = System.nanoTime()
+            }
+        }
+        if (total == 0L || isCancelled()) return -1
+        val measuredNanos = System.nanoTime() - warmUpEnd
+        // A small file can end during the warm-up; then the whole transfer is all there is.
+        if (total - warmUpBytes < buffer.size || measuredNanos < 200_000_000) {
+            return total * 1_000_000_000 / (System.nanoTime() - start).coerceAtLeast(1)
+        }
+        return (total - warmUpBytes) * 1_000_000_000 / measuredNanos
+    }
+
     private fun outcome(answer: Answer, address: InetAddress?, start: Long) =
         ProbeOutcome(answer.status, elapsed(start), null, address, looksPersian(answer.body))
 
@@ -69,7 +119,19 @@ class SiteProbe(
 
     private class Answer(val status: Int, val location: String?, val body: String, val address: InetAddress?)
 
-    private fun request(url: URI, proxy: ProxyEndpoint?): Answer {
+    private class Connection(
+        private val raw: Socket, val input: InputStream, val status: Int, val headers: Map<String, String>, val address: InetAddress?,
+    ) : java.io.Closeable {
+        override fun close() = raw.close()
+    }
+
+    private fun request(url: URI, proxy: ProxyEndpoint?): Answer = open(url, proxy).use { connection ->
+        val body = if (connection.status in 200..299 || connection.status == 403) readBody(connection.input) else ""
+        Answer(connection.status, connection.headers["location"], body, connection.address)
+    }
+
+    /** Sends the request and reads the answer head. The caller closes the result. */
+    private fun open(url: URI, proxy: ProxyEndpoint?): Connection {
         val secure = url.scheme == "https"
         val port = if (url.port > 0) url.port else if (secure) 443 else 80
         val target = if (proxy == null) InetSocketAddress(url.host, port) else InetSocketAddress(LOOPBACK, proxy.port)
@@ -89,10 +151,10 @@ class SiteProbe(
             }
             val input = BufferedInputStream(socket.getInputStream())
             val (status, headers) = readHead(input)
-            val body = if (status in 200..299 || status == 403) readBody(input) else ""
-            return Answer(status, headers["location"], body, if (proxy == null) raw.inetAddress else null)
-        } finally {
+            return Connection(raw, input, status, headers, if (proxy == null) raw.inetAddress else null)
+        } catch (e: Exception) {
             runCatching { raw.close() }
+            throw e
         }
     }
 
@@ -164,6 +226,7 @@ class SiteProbe(
     private companion object {
         const val LOOPBACK = "127.0.0.1"
         const val MAX_REDIRECTS = 4
+        const val WARM_UP_MS = 1000L
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36"
         val PERSIAN_LANG = Regex("""<html[^>]*\blang\s*=\s*["']?fa\b""", RegexOption.IGNORE_CASE)
     }
