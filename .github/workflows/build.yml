@@ -46,6 +46,10 @@ jobs:
           REQUIRE_XRAY: '1'
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Test totals
+        if: always()
+        run: scripts/test-totals.py | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Lint (report only)
         run: ./gradlew lintDebug || true
 
@@ -114,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Read the versions
-        run: cat versions.env >> "$GITHUB_ENV"
+        run: grep -E '^[A-Z0-9_]+=' versions.env >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7
         with:
