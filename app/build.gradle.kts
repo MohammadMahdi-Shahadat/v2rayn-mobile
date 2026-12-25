@@ -87,7 +87,10 @@ android {
             // Treat Jupiter discovery warnings as failures: an invalid @Test method, such as one
             // that returns a value, would otherwise only be skipped.
             it.systemProperty("junit.platform.discovery.issue.severity.critical", "WARNING")
-            it.testLogging { events("failed", "skipped") }
+            it.testLogging {
+                events("failed", "skipped")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            }
         }
     }
 }

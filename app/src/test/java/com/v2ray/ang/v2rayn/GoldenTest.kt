@@ -6,7 +6,6 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -53,6 +52,23 @@ class GoldenTest {
         else -> element
     }
 
+    /** The changed lines with two unchanged lines around them. */
+    private fun lineDiff(a: List<String>, b: List<String>): List<String> {
+        val common = Array(a.size + 1) { IntArray(b.size + 1) }
+        for (i in a.indices.reversed()) for (j in b.indices.reversed()) {
+            common[i][j] = if (a[i] == b[j]) common[i + 1][j + 1] + 1 else maxOf(common[i + 1][j], common[i][j + 1])
+        }
+        val lines = ArrayList<String>()
+        var i = 0
+        var j = 0
+        while (i < a.size || j < b.size) when {
+            i < a.size && j < b.size && a[i] == b[j] -> { lines += "  ${a[i]}"; i++; j++ }
+            j == b.size || (i < a.size && common[i + 1][j] >= common[i][j + 1]) -> lines += "- ${a[i++]}"
+            else -> lines += "+ ${b[j++]}"
+        }
+        return lines.filterIndexed { index, _ -> (index - 2..index + 2).any { lines.getOrNull(it)?.startsWith(" ") == false } }
+    }
+
     @Test
     fun `routing and dns are the same as in v2rayN`() {
         val pretty = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
@@ -63,11 +79,15 @@ class GoldenTest {
             check(System.getenv("REQUIRE_GOLDEN") != "1") { "GOLDEN_DIR is not set" }
             return
         }
-        for ((name, config) in generated) {
+        val differences = generated.flatMap { (name, config) ->
             val reference = JsonParser.parseString(File(expected, "$name.json").readText()).asJsonObject
-            for (section in listOf("routing", "dns", "fakedns")) {
-                assertEquals(pretty.toJson(canonical(reference.get(section))), pretty.toJson(canonical(config.get(section))), "$name: $section")
+            listOf("routing", "dns", "fakedns").mapNotNull { section ->
+                fun text(source: JsonObject) = pretty.toJson(canonical(source.get(section))).lines()
+                val changes = lineDiff(text(reference), text(config))
+                if (changes.none { it.startsWith("-") || it.startsWith("+") }) null
+                else "== $name: $section (- v2rayN, + this app)\n" + changes.joinToString("\n")
             }
         }
+        assertTrue(differences.isEmpty(), differences.joinToString("\n", prefix = "\n"))
     }
 }

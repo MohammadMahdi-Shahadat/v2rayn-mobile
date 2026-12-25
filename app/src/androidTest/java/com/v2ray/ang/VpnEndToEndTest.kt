@@ -1,30 +1,41 @@
 package com.v2ray.ang
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.app.UiAutomation
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.util.Base64
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.v2ray.ang.core.CoreNativeManager
 import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.service.QSTileService
+import com.v2ray.ang.ui.mobile.compose.ThemeManager
 import com.v2ray.ang.ui.mobile.main.MainActivity
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -101,6 +112,102 @@ class VpnEndToEndTest {
     }
 
     @Test
+    fun theVpnComesBackAfterItsProcessIsKilledAndAfterANetworkChange() {
+        addServer("steady")
+        LauncherManager.startService(context, MmkvManager.decodeAllServerList().first())
+        waitFor("traffic over the server", 60) { "site of steady" in request() }
+
+        shell("svc data enable; svc wifi disable")
+        try {
+            waitFor("traffic after leaving the Wi-Fi", 60) { "site of steady" in request() }
+        } finally {
+            shell("svc wifi enable")
+        }
+        waitFor("traffic after coming back to the Wi-Fi", 60) { "site of steady" in request() }
+
+        val before = daemonPid()
+        assertNotNull("The VPN process was not found", before)
+        Process.killProcess(checkNotNull(before))
+        waitFor("a new VPN process", 90) { daemonPid().let { it != null && it != before } }
+        waitFor("traffic after the process was killed", 60) { "site of steady" in request() }
+    }
+
+    @Test
+    fun theQuickSettingsTileTurnsTheVpnOnAndOff() {
+        addServer("tile")
+        MmkvManager.setSelectServer(MmkvManager.decodeAllServerList().first())
+        val tile = "${context.packageName}/${QSTileService::class.java.name}"
+        shell("cmd statusbar add-tile $tile; cmd statusbar expand-settings")
+        try {
+            Thread.sleep(4000)
+            shell("cmd statusbar click-tile $tile")
+            waitFor("the tile to connect", 60) { "site of tile" in request() }
+            screenshot("tile_on")
+            shell("cmd statusbar click-tile $tile")
+            waitFor("the tile to disconnect", 30) { "site of" !in request() }
+        } finally {
+            shell("cmd statusbar remove-tile $tile; cmd statusbar collapse")
+        }
+    }
+
+    @Test
+    fun aSubscriptionBringsItsServersAndRefreshesThem() {
+        fun link(name: String) = "vless://$ID@$name.example.com:443?encryption=none&security=tls&sni=$name.example.com&type=ws&path=%2F#$name"
+        var names = listOf("a", "b", "c")
+        val web = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).also(sites::add)
+        answer(web) { Base64.encodeToString(names.joinToString("\n", transform = ::link).toByteArray(), Base64.NO_WRAP) }
+        val url = "http://127.0.0.1:${web.localPort}/sub"
+        MmkvManager.encodeSubscription("test-sub", SubscriptionItem(remarks = "test", url = url, allowInsecureUrl = true))
+        try {
+            fun update() = AngConfigManager.updateConfigViaSub(MmkvManager.decodeSubscriptions().first { it.guid == "test-sub" })
+            fun servers() = MmkvManager.decodeServerList("test-sub").associateBy { MmkvManager.decodeServerConfig(it)?.remarks }
+
+            assertEquals(3, update().configCount)
+            assertEquals(setOf("a", "b", "c"), servers().keys)
+            MmkvManager.setSelectServer(checkNotNull(servers()["b"]))
+
+            names = listOf("b", "d")
+            assertEquals(2, update().configCount)
+            assertEquals(setOf("b", "d"), servers().keys)
+            assertEquals("The chosen server was lost", servers()["b"], MmkvManager.getSelectServer())
+
+            // A subscription that cannot be reached must not take the servers away.
+            web.close()
+            assertEquals(1, update().failureCount)
+            assertEquals(setOf("b", "d"), servers().keys)
+        } finally {
+            MmkvManager.removeSubscription("test-sub")
+        }
+    }
+
+    @Test
+    fun everyScreenOpensInBothLanguagesAndThemes() {
+        shell("pm grant ${context.packageName} android.permission.CAMERA")
+        addServer("Germany")
+        val screens = checkNotNull(context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_ACTIVITIES).activities)
+            .map { it.name }.filter { it.startsWith("com.v2ray.ang.ui.mobile.") }
+        assertTrue("Too few screens: $screens", screens.size > 20)
+        val problems = ArrayList<String>()
+        for ((language, theme) in listOf("fa" to "1", "en" to "2")) {
+            shell("cmd locale set-app-locales ${context.packageName} --locales $language")
+            instrumentation.runOnMainSync { ThemeManager.setThemeMode(theme) }
+            for (screen in screens) {
+                val name = "${language}_${screen.substringAfterLast('.')}"
+                ActivityScenario.launch<Activity>(Intent().setClassName(context, screen)).use { scenario ->
+                    val texts = visibleTexts()
+                    screenshot("screen_$name")
+                    if (scenario.state != Lifecycle.State.RESUMED) problems += "$name: ${scenario.state}"
+                    if (texts.isEmpty()) problems += "$name: nothing on the screen"
+                    else if (language == "fa" && texts.none { text -> text.any { it in '\u0600'..'\u06FF' } }) problems += "$name: no Persian text, but $texts"
+                    if (scenario.state == Lifecycle.State.RESUMED) scenario.recreate()
+                }
+            }
+        }
+        instrumentation.runOnMainSync { ThemeManager.setThemeMode("0") }
+        assertEquals("", problems.joinToString("\n"))
+    }
+
+    @Test
     fun theMainScreenSurvivesRotationInBothLanguages() {
         addServer("Germany")
         for (language in listOf("fa", "en")) {
@@ -121,16 +228,7 @@ class VpnEndToEndTest {
     /** Starts a site and a VLESS server that sends every connection to it, then imports its link. */
     private fun addServer(name: String) {
         val site = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).also(sites::add)
-        Thread {
-            while (!site.isClosed) runCatching {
-                site.accept().use { client ->
-                    val input = client.getInputStream().bufferedReader()
-                    while (!input.readLine().isNullOrEmpty()) Unit
-                    val body = "site of $name"
-                    client.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
-                }
-            }
-        }.apply { isDaemon = true }.start()
+        answer(site) { "site of $name" }
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
         val core = CoreNativeManager.newCoreController(object : CoreCallbackHandler {
             override fun startup(): Long = 0
@@ -145,6 +243,37 @@ class VpnEndToEndTest {
         servers[name] = core
         val link = "vless://$ID@127.0.0.1:$port?encryption=none&security=none&type=tcp#$name"
         assertEquals(1, AngConfigManager.importBatchConfig(link, AppConfig.DEFAULT_SUBSCRIPTION_ID, true).first)
+    }
+
+    /** A small web site that gives the same kind of answer to every request. */
+    private fun answer(site: ServerSocket, body: () -> String) = Thread {
+        while (!site.isClosed) runCatching {
+            site.accept().use { client ->
+                val input = client.getInputStream().bufferedReader()
+                while (!input.readLine().isNullOrEmpty()) Unit
+                val text = body()
+                client.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".toByteArray())
+            }
+        }
+    }.apply { isDaemon = true }.start()
+
+    private fun daemonPid(): Int? = context.getSystemService(ActivityManager::class.java)
+        .runningAppProcesses.orEmpty().firstOrNull { it.processName.endsWith(":daemon") }?.pid
+
+    /** What a screen reader finds on the current screen of the app. */
+    private fun visibleTexts(): List<String> {
+        val texts = ArrayList<String>()
+        fun collect(node: AccessibilityNodeInfo?) {
+            if (node == null) return
+            listOfNotNull(node.text, node.contentDescription).filter { it.isNotBlank() }.mapTo(texts) { it.toString() }
+            for (index in 0 until node.childCount) collect(node.getChild(index))
+        }
+        val end = System.currentTimeMillis() + 8000
+        while (texts.isEmpty() && System.currentTimeMillis() < end) {
+            Thread.sleep(700)
+            instrumentation.uiAutomation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }?.let(::collect)
+        }
+        return texts
     }
 
     /** One web request of another app. The address is public, so the rules send it to the server. */
