@@ -54,6 +54,7 @@ object AppConfig {
     const val PREF_WAS_CONNECTED = "pref_was_connected"
     const val PREF_LOCAL_PROXY_SECURED = "pref_local_proxy_secured"
     const val PREF_SPEED_TEST_URL = "pref_speed_test_url"
+    const val EXTRA_CONNECT = "com.v2ray.ang.extra.CONNECT"
     const val PREF_RADAR_EXPANDED = "pref_radar_expanded"
     const val PREF_SPEED_ENABLED = "pref_speed_enabled"
     const val PREF_CONFIRM_REMOVE = "pref_confirm_remove"
@@ -121,10 +122,12 @@ object AppConfig {
     const val GITHUB_DOWNLOAD_URL = "$GITHUB_URL/%s/releases/latest/download"
     const val ANDROID_PACKAGE_NAME_LIST_URL = "$GITHUB_RAW_URL/2dust/androidpackagenamelist/master/proxy.txt"
     const val APP_URL = "$GITHUB_URL/2dust/v2rayN"
-    const val APP_ISSUES_URL = "$APP_URL/issues"
-    const val APP_WIKI_MODE = "$APP_URL/wiki/Mode"
-    const val APP_PRIVACY_POLICY = "$GITHUB_RAW_URL/2dust/v2rayNG/master/CR.md"
+    const val ANDROID_BASE_URL = "$GITHUB_URL/2dust/v2rayNG"
+    const val CORE_URL = "$GITHUB_URL/XTLS/Xray-core"
+    const val LICENSE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
     const val SPEED_TEST_URL = "https://cachefly.cachefly.net/50mb.test"
+    /** Subscription panels choose the format of their answer by this name. */
+    const val SUBSCRIPTION_USER_AGENT = "v2rayNG/2.4.9"
     const val DELAY_TEST_URL = "https://www.gstatic.com/generate_204"
     const val DELAY_TEST_URL2 = "https://www.google.com/generate_204"
     const val OBSERVATORY_LEAST_PING_INTERVAL = "3m"
@@ -196,7 +199,7 @@ object AppConfig {
     const val MSG_SITE_ROUTES_CHANGED = 92
     const val MSG_CONNECTION_PROBLEM = 93
     const val MSG_SMART_SETTINGS_CHANGED = 94
-    const val MSG_SPEED_TEST_RESULT = 95
+    const val MSG_WATCH_TRAFFIC = 95
     const val MSG_SUB_UPDATE_START = 8
     const val MSG_SUB_UPDATE_CANCEL = 81
     const val MSG_SUB_UPDATE_FINISH = 82

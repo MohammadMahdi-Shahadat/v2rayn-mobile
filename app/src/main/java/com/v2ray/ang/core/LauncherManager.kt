@@ -2,6 +2,7 @@ package com.v2ray.ang.core
 
 import android.content.Context
 import android.content.Intent
+import android.net.VpnService
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
@@ -14,6 +15,7 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.MessageHelper
 import com.v2ray.ang.service.CoreProxyOnlyService
 import com.v2ray.ang.service.CoreVpnService
+import com.v2ray.ang.ui.mobile.main.MainActivity
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 
@@ -22,6 +24,12 @@ object LauncherManager {
     fun startServiceFromToggle(context: Context): Boolean {
         if (MmkvManager.getSelectServer().isNullOrEmpty()) {
             context.toast(R.string.app_tile_first_use)
+            return false
+        }
+        if (needsVpnPermission(context)) {
+            // Only an activity can show the system's VPN question.
+            context.toast(R.string.toast_vpn_permission_needed)
+            runCatching { context.startActivity(connectIntent(context)) }
             return false
         }
         try {
@@ -33,6 +41,13 @@ object LauncherManager {
         }
         return true
     }
+
+    fun needsVpnPermission(context: Context): Boolean = SettingsManager.isVpnMode() && VpnService.prepare(context) != null
+
+    /** Opens the app and connects there, after the VPN question if that is needed. */
+    fun connectIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .putExtra(AppConfig.EXTRA_CONNECT, true)
 
     fun startService(context: Context, guid: String? = null) {
         LogUtil.i(AppConfig.TAG, "LauncherManager: startService from ${context::class.java.simpleName}")

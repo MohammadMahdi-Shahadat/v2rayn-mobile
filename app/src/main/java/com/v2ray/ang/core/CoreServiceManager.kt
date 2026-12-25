@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.system.OsConstants
 import androidx.core.content.ContextCompat
 import com.v2ray.ang.AppConfig
@@ -295,6 +296,12 @@ object CoreServiceManager {
         }
     }
 
+    /** Waits until a core that was told to stop is really gone. */
+    fun awaitStopped(timeoutMs: Long = 5_000L) {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        while (stopRequested && isRunning() && SystemClock.elapsedRealtime() < end) Thread.sleep(50)
+    }
+
     /** Moves the running core to a new VPN interface. */
     fun replaceInterface(fresh: ParcelFileDescriptor) {
         currentVpnInterface = fresh
@@ -515,7 +522,6 @@ object CoreServiceManager {
                 AppConfig.MSG_SMART_SETTINGS_CHANGED -> SmartController.requestReload()
 
                 AppConfig.MSG_REGISTER_CLIENT -> {
-                    NotificationManager.setUiVisible(true)
                     if (isRunning()) {
                         MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")
                     } else {
@@ -524,8 +530,10 @@ object CoreServiceManager {
                 }
 
                 AppConfig.MSG_UNREGISTER_CLIENT -> {
-                    NotificationManager.setUiVisible(false)
+                    // nothing to do
                 }
+
+                AppConfig.MSG_WATCH_TRAFFIC -> NotificationManager.setUiVisible(intent.getStringExtra("content") == "1")
 
                 AppConfig.MSG_STATE_START -> {
                     // nothing to do

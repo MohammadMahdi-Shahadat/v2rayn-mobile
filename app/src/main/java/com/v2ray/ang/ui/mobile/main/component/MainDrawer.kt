@@ -36,29 +36,29 @@ import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 
 enum class MainDestination(@DrawableRes val iconRes: Int, @StringRes val labelRes: Int) {
     Subscriptions(R.drawable.ic_subscriptions_24dp, R.string.title_sub_setting),
-    PerAppProxy(R.drawable.ic_per_apps_24dp, R.string.per_app_proxy_settings),
+    Smart(R.drawable.ic_smart_24dp, R.string.smart_title),
     Routing(R.drawable.ic_routing_24dp, R.string.routing_settings_title),
+    Dns(R.drawable.ic_server_24dp, R.string.dns_title),
+    PerAppProxy(R.drawable.ic_per_apps_24dp, R.string.per_app_proxy_settings),
     UserAssets(R.drawable.ic_file_24dp, R.string.title_user_asset_setting),
     Settings(R.drawable.ic_settings_24dp, R.string.title_settings),
-    Promotion(R.drawable.ic_promotion_24dp, R.string.title_pref_promotion),
     Logcat(R.drawable.ic_logcat_24dp, R.string.title_logcat),
-    CheckUpdate(R.drawable.ic_check_update_24dp, R.string.update_check_for_update),
     BackupRestore(R.drawable.ic_restore_24dp, R.string.title_configuration_backup_restore),
     About(R.drawable.ic_about_24dp, R.string.title_about)
 }
 
 internal val primaryDrawerItems = listOf(
     MainDestination.Subscriptions,
-    MainDestination.PerAppProxy,
+    MainDestination.Smart,
     MainDestination.Routing,
+    MainDestination.Dns,
+    MainDestination.PerAppProxy,
     MainDestination.UserAssets,
     MainDestination.Settings
 )
 
 internal val drawerItems = primaryDrawerItems + listOf(
-    MainDestination.Promotion,
     MainDestination.Logcat,
-    MainDestination.CheckUpdate,
     MainDestination.BackupRestore,
     MainDestination.About
 )

@@ -504,6 +504,14 @@ object MmkvManager {
         serverAffStorage.encode(guid, JsonUtil.toJson(aff))
     }
 
+    /** Stores the result of a download test in bytes per second, or -1 after a failed test. */
+    fun encodeServerDownloadSpeed(guid: String, bytesPerSecond: Long) {
+        if (guid.isBlank()) return
+        val aff = decodeServerAffiliationInfo(guid) ?: ServerAffiliationInfo()
+        aff.downloadSpeed = bytesPerSecond
+        serverAffStorage.encode(guid, JsonUtil.toJson(aff))
+    }
+
     /**
      * Clears all test delay results.
      *

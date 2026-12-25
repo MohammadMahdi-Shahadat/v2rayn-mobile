@@ -34,6 +34,7 @@ import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.SubscriptionUpdater
 import com.v2ray.ang.helper.MessageHelper
+import com.v2ray.ang.service.ProbeClient
 import com.v2ray.ang.ui.mobile.main.MainAction
 import com.v2ray.ang.ui.mobile.main.MainServiceEvent
 import com.v2ray.ang.ui.mobile.main.MainStatus
@@ -42,6 +43,11 @@ import com.v2ray.ang.ui.mobile.main.MainUiState
 import com.v2ray.ang.ui.mobile.main.component.ServerGroupUiState
 import com.v2ray.ang.ui.mobile.main.component.ServerRowUiModel
 import com.v2ray.ang.ui.mobile.main.component.buildServerRowUiModel
+import com.v2ray.ang.ui.mobile.main.radar.LiveConnection
+import com.v2ray.ang.ui.mobile.main.radar.LiveNotice
+import com.v2ray.ang.ui.mobile.main.radar.RadarDot
+import com.v2ray.ang.ui.mobile.main.radar.RadarMath
+import com.v2ray.ang.ui.mobile.main.radar.TrafficSample
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.CancellationException
@@ -53,7 +59,12 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -145,6 +156,19 @@ class MainViewModel(
 
                 AppConfig.MSG_SUB_UPDATE_FINISH -> MainServiceEvent.SubUpdateFinish
 
+                AppConfig.MSG_SPEED_SAMPLE -> TrafficSample.from(safeIntent.serializable<LongArray>("content"))
+                    ?.let { MainServiceEvent.SpeedSample(it) }
+
+                AppConfig.MSG_SERVER_SWITCHED -> safeIntent.getStringExtra("content")
+                    ?.let { MainServiceEvent.ServerSwitched(it) }
+
+                AppConfig.MSG_SITE_ROUTES_CHANGED -> safeIntent.getStringExtra("content")
+                    ?.let { MainServiceEvent.SiteRouteLearned(it) }
+
+                AppConfig.MSG_CONNECTION_PROBLEM -> MainServiceEvent.ConnectionProblem(
+                    safeIntent.getStringExtra("content").orEmpty()
+                )
+
                 else -> null
             }
             event?.let { mainServiceEventChannel.trySend(it) }
@@ -191,6 +215,71 @@ class MainViewModel(
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    // ---------- Live connection ----------
+    private val _live = MutableStateFlow(LiveConnection())
+    val live: StateFlow<LiveConnection> = _live.asStateFlow()
+
+    /** Servers of the visible group as dots, the selected one marked. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val radarDots: StateFlow<List<RadarDot>> by lazy {
+        val selection = uiState.map { it.selectedGuid }.distinctUntilChanged()
+        uiState.map { it.selectedGroupId }.distinctUntilChanged()
+            .flatMapLatest { groupId ->
+                combine(mutableServerGroupState(groupId), selection) { group, guid ->
+                    RadarMath.dots(group.servers.map { it.guid to it.testDelayMillis }, guid)
+                }
+            }
+            .flowOn(defaultDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+
+    val selectedServerName: StateFlow<String> by lazy {
+        uiState.map { it.selectedGuid }.distinctUntilChanged()
+            .map { guid -> guid?.let(::decodeServerConfig)?.remarks.orEmpty() }
+            .flowOn(ioDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+    }
+
+    private var watchingTraffic = false
+    private var connectTimeoutJob: Job? = null
+    private var noticeJob: Job? = null
+
+    /** The service sends a sample per second only while the main screen is visible. */
+    fun watchTraffic(visible: Boolean) {
+        watchingTraffic = visible
+        MessageHelper.sendMsg2Service(app, AppConfig.MSG_WATCH_TRAFFIC, if (visible) "1" else "0")
+        // Also repairs the state when messages were missed in the background.
+        if (visible) MessageHelper.sendMsg2Service(app, AppConfig.MSG_REGISTER_CLIENT, "")
+    }
+
+    fun onConnectRequested() {
+        _live.update { it.copy(problem = "") }
+        _uiState.update { it.copy(isConnecting = true) }
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = viewModelScope.launch {
+            delay(CONNECT_TIMEOUT_MS)
+            _uiState.update { it.copy(isConnecting = false) }
+            MessageHelper.sendMsg2Service(app, AppConfig.MSG_REGISTER_CLIENT, "")
+        }
+    }
+
+    private fun onServerSwitched(guid: String) {
+        refreshSelectedGuid()
+        viewModelScope.launch {
+            val name = withContext(ioDispatcher) { decodeServerConfig(guid)?.remarks.orEmpty() }
+            showNotice(LiveNotice.ServerSwitched(name))
+        }
+    }
+
+    private fun showNotice(notice: LiveNotice) {
+        _live.update { it.copy(notice = notice) }
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(NOTICE_MS)
+            _live.update { it.copy(notice = null) }
+        }
+    }
+
     // ---------- Keyword filtering ----------
     private var filterJob: Job? = null
 
@@ -211,6 +300,7 @@ class MainViewModel(
 
     private val testRequests = MainTestRequests()
     private var bulkTestJob: Job? = null
+    private var speedTestJob: Job? = null
 
     private val initialPageReady = CompletableDeferred<Unit>()
 
@@ -238,6 +328,7 @@ class MainViewModel(
             MainServiceEvent.StateStartSuccess -> {
                 toastSuccess(R.string.toast_services_success)
                 updateRunningState(true)
+                if (watchingTraffic) watchTraffic(true)
             }
 
             is MainServiceEvent.StateStartFailure -> {
@@ -286,6 +377,11 @@ class MainViewModel(
             MainServiceEvent.SubUpdateFinish -> {
                 setupGroupTab(forceRefresh = true)
             }
+
+            is MainServiceEvent.SpeedSample -> if (uiState.value.isRunning) _live.update { it.plus(event.sample) }
+            is MainServiceEvent.ServerSwitched -> onServerSwitched(event.guid)
+            is MainServiceEvent.SiteRouteLearned -> showNotice(LiveNotice.SiteRouteLearned(event.host))
+            is MainServiceEvent.ConnectionProblem -> _live.update { it.copy(problem = event.message) }
         }
     }
 
@@ -332,6 +428,7 @@ class MainViewModel(
             status.progress
         )
 
+        is MainStatus.SpeedTest -> getString(R.string.speed_test_running, status.serverName, status.done + 1, status.total)
         is MainStatus.ConnectionTest -> formatConnectionTestResult(status.result)
     }
 
@@ -383,6 +480,9 @@ class MainViewModel(
             MainAction.RefreshGroups -> setupGroupTab(forceRefresh = true)
             MainAction.TestAllServers -> testAllRealPing(true)
             MainAction.TestRealAllServers -> testAllRealPing()
+            MainAction.TestSpeedAllServers -> testSpeed(currentServers().filterNot { it.profile.configType.isComplexType() }.map { it.guid })
+            is MainAction.TestServerSpeed -> testSpeed(listOf(action.guid))
+            MainAction.StopTests -> cancelAllPing()
             MainAction.RemoveAllServers -> removeAllServerAsync()
             MainAction.RemoveDuplicateServers -> removeDuplicateServerAsync()
             MainAction.RemoveInvalidServers -> removeInvalidServerAsync()
@@ -459,7 +559,8 @@ class MainViewModel(
             ServersCache(
                 guid = guid,
                 profile = profile.copy(),
-                testDelayMillis = affiliation?.testDelayMillis ?: 0L
+                testDelayMillis = affiliation?.testDelayMillis ?: 0L,
+                downloadSpeed = affiliation?.downloadSpeed ?: 0L
             )
         }
 
@@ -930,6 +1031,8 @@ class MainViewModel(
 
     // ---------- Testing ----------
     fun cancelAllPing() {
+        speedTestJob?.cancel()
+        speedTestJob = null
         bulkTestJob?.cancel()
         bulkTestJob = null
         testRequests.cancelBulk()
@@ -999,6 +1102,46 @@ class MainViewModel(
         }
     }
 
+    /** Downloads through one server after the other; together they would share the bandwidth. */
+    private fun testSpeed(guids: List<String>) {
+        cancelAllPing()
+        if (guids.isEmpty()) {
+            toast(R.string.speed_test_no_server)
+            return
+        }
+        val groupId = uiState.value.selectedGroupId
+        speedTestJob = viewModelScope.launch {
+            val client = ProbeClient(app).also { it.bind() }
+            try {
+                guids.forEachIndexed { index, guid ->
+                    val name = withContext(ioDispatcher) { decodeServerConfig(guid)?.remarks.orEmpty() }
+                    _uiState.update { it.copy(isTesting = true, status = MainStatus.SpeedTest(name, index, guids.size)) }
+                    val speed = client.speed(guid)
+                    withContext(ioDispatcher) { MmkvManager.encodeServerDownloadSpeed(guid, speed) }
+                    onSpeedMeasured(groupId, guid, speed)
+                }
+            } finally {
+                client.unbind()
+            }
+            resetTestStatus()
+        }
+    }
+
+    private suspend fun onSpeedMeasured(groupId: String, guid: String, speed: Long) {
+        cacheMutex.withLock {
+            groupDataCache.replaceAll { _, servers ->
+                if (servers.none { it.guid == guid }) servers
+                else servers.map { if (it.guid == guid) it.copy(downloadSpeed = speed) else it }
+            }
+        }
+        mutableServerGroupState(groupId).update { current ->
+            current.copy(
+                servers = current.servers.map { if (it.guid == guid) it.copy(downloadSpeed = speed) else it },
+                rows = current.rows.map { if (it.guid == guid) it.copy(downloadSpeed = speed) else it },
+            )
+        }
+    }
+
     private fun cancelPendingTestResults() {
         testResultFlushJob?.cancel()
         testResultFlushJob = null
@@ -1046,10 +1189,13 @@ class MainViewModel(
 
     // ---------- Running state ----------
     private fun updateRunningState(running: Boolean, clearTestingText: Boolean = true) {
+        connectTimeoutJob?.cancel()
+        if (!running) _live.update { it.disconnected().copy(problem = it.problem) }
         if (!running || clearTestingText) testRequests.invalidateCurrent()
         _uiState.update { state ->
             state.copy(
                 isRunning = running,
+                isConnecting = false,
                 isTesting = testRequests.isTesting,
                 status = if (!clearTestingText && state.isRunning == running) state.status
                 else if (running) MainStatus.Connected else MainStatus.Disconnected
@@ -1203,5 +1349,7 @@ class MainViewModel(
     private companion object {
         const val SEARCH_QUERY_KEY = "main_search_query"
         const val TEST_RESULT_FLUSH_INTERVAL_MS = 500L
+        const val CONNECT_TIMEOUT_MS = 30_000L
+        const val NOTICE_MS = 6_000L
     }
 }

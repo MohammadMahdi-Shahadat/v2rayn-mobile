@@ -21,6 +21,16 @@ object SettingsChangeManager {
         AppConfig.PREF_UI_MODE_NIGHT,
         AppConfig.PREF_DYNAMIC_COLOR,
         AppConfig.PREF_IS_BOOTED,
+        AppConfig.PREF_DELAY_TEST_URL,
+        AppConfig.PREF_SPEED_TEST_URL,
+        AppConfig.PREF_REAL_PING_CONCURRENCY,
+        AppConfig.PREF_IP_API_URL,
+        AppConfig.PREF_AUTO_REMOVE_INVALID_AFTER_TEST,
+        AppConfig.PREF_AUTO_SORT_AFTER_TEST,
+        // The smart screen tells the running service itself, without a full restart.
+        AppConfig.PREF_SMART_SITES,
+        AppConfig.PREF_SMART_DIRECT_FOREIGN,
+        AppConfig.PREF_SMART_FAILOVER,
     )
 
     /**

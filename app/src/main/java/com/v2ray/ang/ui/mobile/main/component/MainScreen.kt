@@ -32,11 +32,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.mobile.compose.LocalDarkTheme
 import com.v2ray.ang.ui.mobile.compose.QRCodeDialog
 import com.v2ray.ang.ui.mobile.compose.SubscriptionUpdateDialog
 import com.v2ray.ang.ui.mobile.main.MainAction
+import com.v2ray.ang.ui.mobile.main.radar.ConnectionHero
 import com.v2ray.ang.vm.MainViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -56,6 +59,10 @@ fun MainScreen(
     val doubleColumnDisplay = uiState.doubleColumnDisplay
     val confirmRemove = uiState.confirmRemove
     val shareQRCodeBitmap = uiState.shareQRCodeBitmap
+    val live by mainViewModel.live.collectAsStateWithLifecycle()
+    val dots by mainViewModel.radarDots.collectAsStateWithLifecycle()
+    val serverName by mainViewModel.selectedServerName.collectAsStateWithLifecycle()
+    var heroExpanded by remember { mutableStateOf(MmkvManager.decodeSettingsBool(AppConfig.PREF_RADAR_EXPANDED, true)) }
 
     val isDarkTheme = LocalDarkTheme.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -186,6 +193,8 @@ fun MainScreen(
                             MainMoreMenuAction.SortByTestResults -> onAction(MainAction.SortByTestResults)
                             MainMoreMenuAction.TestAll -> onAction(MainAction.TestAllServers)
                             MainMoreMenuAction.TestAllRealPing -> onAction(MainAction.TestRealAllServers)
+                            MainMoreMenuAction.TestAllSpeed -> onAction(MainAction.TestSpeedAllServers)
+                            MainMoreMenuAction.StopTests -> onAction(MainAction.StopTests)
                             MainMoreMenuAction.UpdateSubscriptions -> onAction(MainAction.UpdateSubscriptions)
                             MainMoreMenuAction.UpdateSubscriptionsMore -> showSubscriptionUpdateDialog = true
                         }
@@ -209,6 +218,20 @@ fun MainScreen(
                                 end = innerPadding.calculateEndPadding(layoutDirection)
                             )
                     ) {
+                        ConnectionHero(
+                            isRunning = isRunning,
+                            isConnecting = uiState.isConnecting,
+                            serverName = serverName,
+                            dots = dots,
+                            live = live,
+                            // The keyboard needs the room while searching.
+                            expanded = heroExpanded && !showSearch,
+                            onExpandedChange = {
+                                heroExpanded = it
+                                MmkvManager.encodeSettings(AppConfig.PREF_RADAR_EXPANDED, it)
+                            },
+                            onToggle = { onAction(MainAction.ToggleService) },
+                        )
                         if (groups.size > 1) {
                             GroupTabBar(
                                 groups = groups,

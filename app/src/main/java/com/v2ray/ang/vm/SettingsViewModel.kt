@@ -7,7 +7,6 @@ import android.content.Intent
 import android.provider.Settings
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
-import com.v2ray.ang.root.RootManager
 import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import kotlinx.coroutines.Dispatchers
@@ -37,30 +36,9 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
         }
     }
 
-    fun openModeHelp(context: Context) {
-        Utils.openUri(context, AppConfig.APP_WIKI_MODE)
-    }
-
     private fun reportSystemVpnSettingsFailure(error: RuntimeException) {
         LogUtil.e(AppConfig.TAG, "Cannot open system VPN settings", error)
         toastError(R.string.toast_system_vpn_settings_unavailable)
-    }
-
-    /**
-     * Checks for root access and requests it if necessary.
-     * Updates [isLoading] during the process.
-     */
-    fun checkAndRequestRoot(onSuccess: () -> Unit) {
-        launchLoading {
-            val hasRoot = withContext(Dispatchers.IO) {
-                RootManager.refresh()
-            }
-            if (hasRoot) {
-                onSuccess()
-            } else {
-                toastError(R.string.toast_root_required)
-            }
-        }
     }
 
     /**

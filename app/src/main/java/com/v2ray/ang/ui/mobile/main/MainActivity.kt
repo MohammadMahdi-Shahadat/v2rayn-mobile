@@ -21,10 +21,11 @@ import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.helper.QRCodeScanContract
 import com.v2ray.ang.ui.mobile.AboutActivity
 import com.v2ray.ang.ui.mobile.BackupActivity
-import com.v2ray.ang.ui.mobile.CheckUpdateActivity
+import com.v2ray.ang.ui.mobile.DnsSettingsActivity
 import com.v2ray.ang.ui.mobile.LogcatActivity
 import com.v2ray.ang.ui.mobile.PerAppProxyActivity
-import com.v2ray.ang.ui.mobile.RoutingSettingActivity
+import com.v2ray.ang.ui.mobile.SmartActivity
+import com.v2ray.ang.ui.mobile.routing.RoutingActivity
 import com.v2ray.ang.ui.mobile.SettingsActivity
 import com.v2ray.ang.ui.mobile.SubSettingActivity
 import com.v2ray.ang.ui.mobile.UserAssetActivity
@@ -44,9 +45,7 @@ import com.v2ray.ang.ui.mobile.server.ServerTrojanActivity
 import com.v2ray.ang.ui.mobile.server.ServerVlessActivity
 import com.v2ray.ang.ui.mobile.server.ServerVmessActivity
 import com.v2ray.ang.ui.mobile.server.ServerWireguardActivity
-import com.v2ray.ang.util.Base64Util
 import com.v2ray.ang.util.LogUtil
-import com.v2ray.ang.util.Utils
 import com.v2ray.ang.vm.MainViewModel
 
 open class MainActivity : HelperBaseComponentActivity() {
@@ -99,6 +98,16 @@ open class MainActivity : HelperBaseComponentActivity() {
         handleRefreshIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        mainViewModel.watchTraffic(true)
+    }
+
+    override fun onStop() {
+        mainViewModel.watchTraffic(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -109,6 +118,11 @@ open class MainActivity : HelperBaseComponentActivity() {
         if (intent?.getBooleanExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT, false) == true) {
             intent.removeExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT)
             mainViewModel.onAction(MainAction.RefreshGroups)
+        }
+        // The tile and the widget cannot show the VPN question themselves.
+        if (intent?.getBooleanExtra(AppConfig.EXTRA_CONNECT, false) == true) {
+            intent.removeExtra(AppConfig.EXTRA_CONNECT)
+            requestServiceStart()
         }
     }
 
@@ -134,7 +148,11 @@ open class MainActivity : HelperBaseComponentActivity() {
             MainAction.ImportQRcode -> qrScanner.launch(Unit)
             MainAction.ImportConfigLocal -> importConfigLocal()
             is MainAction.ImportManually -> importManually(action.type)
-            MainAction.RestartService -> LauncherManager.restartServiceOrStart(this, ::requestServiceStart)
+            MainAction.RestartService -> {
+                if (mainViewModel.uiState.value.isRunning) mainViewModel.onConnectRequested()
+                LauncherManager.restartServiceOrStart(this, ::requestServiceStart)
+            }
+
             MainAction.LocateSelectedServer -> mainViewModel.triggerLocateSelectedServer()
             MainAction.Exit -> {
                 LauncherManager.stopService(this)
@@ -151,26 +169,21 @@ open class MainActivity : HelperBaseComponentActivity() {
         val intent = when (destination) {
             MainDestination.Subscriptions -> Intent(this, SubSettingActivity::class.java)
             MainDestination.PerAppProxy -> Intent(this, PerAppProxyActivity::class.java)
-            MainDestination.Routing -> Intent(this, RoutingSettingActivity::class.java)
+            MainDestination.Smart -> Intent(this, SmartActivity::class.java)
+            MainDestination.Routing -> Intent(this, RoutingActivity::class.java)
+            MainDestination.Dns -> Intent(this, DnsSettingsActivity::class.java)
             MainDestination.UserAssets -> Intent(this, UserAssetActivity::class.java)
             MainDestination.Settings -> Intent(this, SettingsActivity::class.java)
             MainDestination.Logcat -> Intent(this, LogcatActivity::class.java)
-            MainDestination.CheckUpdate -> Intent(this, CheckUpdateActivity::class.java)
             MainDestination.BackupRestore -> Intent(this, BackupActivity::class.java)
             MainDestination.About -> Intent(this, AboutActivity::class.java)
-            MainDestination.Promotion -> {
-                Utils.openUri(
-                    this,
-                    "${Base64Util.decode(AppConfig.APP_PROMOTION_URL)}?t=${System.currentTimeMillis()}"
-                )
-                return
-            }
         }
         settingsActivityLauncher.launch(intent)
     }
 
     private fun handleFabAction() {
-        if (mainViewModel.uiState.value.isRunning) {
+        val state = mainViewModel.uiState.value
+        if (state.isRunning || state.isConnecting) {
             LauncherManager.stopService(this)
         } else {
             requestServiceStart()
@@ -201,6 +214,7 @@ open class MainActivity : HelperBaseComponentActivity() {
         ) {
             checkAndRequestPermission(PermissionType.ACCESS_LOCAL_NETWORK) {}
         }
+        mainViewModel.onConnectRequested()
         LauncherManager.startService(this)
     }
 
@@ -268,6 +282,7 @@ open class MainActivity : HelperBaseComponentActivity() {
         val selected = mainViewModel.uiState.value.selectedGuid
         if (guid != selected) {
             mainViewModel.updateSelectedGuid(guid)
+            if (mainViewModel.uiState.value.isRunning) mainViewModel.onConnectRequested()
             LauncherManager.restartService(this)
         }
     }

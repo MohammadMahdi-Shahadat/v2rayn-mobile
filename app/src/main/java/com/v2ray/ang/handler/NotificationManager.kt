@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
@@ -42,7 +41,10 @@ object NotificationManager {
 
     fun setUiVisible(visible: Boolean) {
         uiVisible = visible
+        if (visible) startSpeedNotification()
     }
+
+    private fun showsSpeed() = MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED, true)
 
     private fun interval() = if (uiVisible) LIVE_INTERVAL_MS else QUERY_INTERVAL_MS
 
@@ -56,13 +58,13 @@ object NotificationManager {
      * @param currentConfig The current profile configuration.
      */
     fun startSpeedNotification() {
-        if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED, true)) return
-        if (speedNotificationJob != null || CoreServiceManager.isRunning() == false) return
+        if (!showsSpeed() && !uiVisible) return
+        if (speedNotificationJob?.isActive == true || !CoreServiceManager.isRunning()) return
 
         var lastZeroSpeed = false
 
         speedNotificationJob = CoroutineScope(Dispatchers.IO).launch {
-            while (isActive) {
+            while (isActive && (uiVisible || showsSpeed())) {
                 lastZeroSpeed = updateSpeedNotificationOnce(lastZeroSpeed)
                 delay(interval())
             }
@@ -94,14 +96,7 @@ object NotificationManager {
         restartV2RayIntent.putExtra("key", AppConfig.MSG_STATE_RESTART)
         val restartV2RayPendingIntent = PendingIntent.getBroadcast(service, NOTIFICATION_PENDING_INTENT_RESTART_V2RAY, restartV2RayIntent, flags)
 
-        val channelId =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                createNotificationChannel()
-            } else {
-                // If earlier version channel ID is not used
-                // https://developer.android.com/reference/android/support/v4/app/NotificationCompat.Builder.html#NotificationCompat.Builder(android.content.Context)
-                ""
-            }
+        val channelId = createNotificationChannel()
 
         mBuilder = NotificationCompat.Builder(service, channelId)
             .setSmallIcon(R.drawable.ic_stat_name)
@@ -163,10 +158,9 @@ object NotificationManager {
     }
 
     /**
-     * Creates a notification channel for Android O and above.
+     * Creates the notification channel.
      * @return The channel ID.
      */
-    @RequiresApi(Build.VERSION_CODES.O)
     private fun createNotificationChannel(): String {
         val channelId = AppConfig.RAY_NG_CHANNEL_ID
         val service = getService() ?: return channelId
@@ -276,11 +270,13 @@ object NotificationManager {
         val zeroSpeed = proxyTotal + directTotal == 0L
         if (uiVisible) getService()?.let { service ->
             MessageHelper.sendMsg2UI(service, AppConfig.MSG_SPEED_SAMPLE, longArrayOf(
-                ((proxyUplink + directUplink) / sinceLastQueryInSeconds).toLong(),
-                ((proxyDownlink + directDownlink) / sinceLastQueryInSeconds).toLong(),
+                (proxyUplink / sinceLastQueryInSeconds).toLong(),
+                (proxyDownlink / sinceLastQueryInSeconds).toLong(),
+                (directUplink / sinceLastQueryInSeconds).toLong(),
+                (directDownlink / sinceLastQueryInSeconds).toLong(),
             ))
         }
-        if (!zeroSpeed || !lastZeroSpeed) {
+        if (showsSpeed() && (!zeroSpeed || !lastZeroSpeed)) {
             val text = StringBuilder()
             appendSpeedString(
                 text, AppConfig.TAG_PROXY,

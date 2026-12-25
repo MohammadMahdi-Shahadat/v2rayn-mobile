@@ -128,7 +128,7 @@ object CoreConfigManager {
             destOverride = listOf("http", "tls", "quic"),
             routeOnly = MmkvManager.decodeSettingsBool(AppConfig.PREF_ROUTE_ONLY_ENABLED, false),
             domainStrategy = MmkvManager.decodeSettingsString(AppConfig.PREF_ROUTING_DOMAIN_STRATEGY) ?: Tags.AS_IS,
-            statistics = MmkvManager.decodeSettingsBool(AppConfig.PREF_SPEED_ENABLED, true),
+            statistics = true,
             probeUrl = SettingsManager.getDelayTestUrl(),
             leastPingInterval = duration(AppConfig.PREF_OBSERVATORY_LEAST_PING_INTERVAL, AppConfig.OBSERVATORY_LEAST_PING_INTERVAL),
             leastLoadInterval = duration(AppConfig.PREF_OBSERVATORY_LEAST_LOAD_INTERVAL, AppConfig.OBSERVATORY_LEAST_LOAD_INTERVAL),

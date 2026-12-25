@@ -64,6 +64,8 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     private fun startTunnel() {
+        // After a quick off and on the previous core may still be shutting down.
+        CoreServiceManager.awaitStopped()
         // Equivalent start commands (tile, boot, always-on) must not create a second tunnel.
         if (stopping || CoreServiceManager.isRunning()) return
         val fresh = createInterface()
@@ -90,6 +92,9 @@ class CoreVpnService : VpnService(), ServiceControl {
                 tunnel = fresh
                 CoreServiceManager.replaceInterface(fresh)
                 close(old)
+            } else if (old != null && !stopping) {
+                // The old interface still works, so at least the new core settings are applied.
+                CoreServiceManager.replaceInterface(old)
             }
         }
         return true

@@ -6,6 +6,7 @@ import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
 import com.v2ray.ang.dto.RealPingResult
 import com.v2ray.ang.dto.entities.ProfileItem
+import com.v2ray.ang.ui.mobile.main.radar.TrafficSample
 import java.util.UUID
 
 /** Locale-neutral state formatted only when it reaches the main UI. */
@@ -14,6 +15,7 @@ sealed interface MainStatus {
     data object Connected : MainStatus
     data object Testing : MainStatus
     data class TestProgress(val progress: String) : MainStatus
+    data class SpeedTest(val serverName: String, val done: Int, val total: Int) : MainStatus
     data class ConnectionTest(val result: ConnectionTestResult) : MainStatus
 }
 
@@ -25,6 +27,8 @@ data class MainUiState(
     val selectedGroupId: String = "",
     val selectedGuid: String? = null,
     val isRunning: Boolean = false,
+    /** From the tap on the button until the core answers. */
+    val isConnecting: Boolean = false,
     val isTesting: Boolean = false,
     val status: MainStatus = MainStatus.Disconnected,
     val searchQuery: String = "",
@@ -44,6 +48,9 @@ sealed interface MainAction {
     data object TestCurrentServer : MainAction
     data object TestAllServers : MainAction
     data object TestRealAllServers : MainAction
+    data object TestSpeedAllServers : MainAction
+    data class TestServerSpeed(val guid: String) : MainAction
+    data object StopTests : MainAction
     data object RemoveAllServers : MainAction
     data object RemoveDuplicateServers : MainAction
     data object RemoveInvalidServers : MainAction
@@ -81,6 +88,10 @@ sealed interface MainAction {
 sealed class MainServiceEvent {
     data object StateRunning : MainServiceEvent()
     data object StateNotRunning : MainServiceEvent()
+    data class SpeedSample(val sample: TrafficSample) : MainServiceEvent()
+    data class ServerSwitched(val guid: String) : MainServiceEvent()
+    data class SiteRouteLearned(val host: String) : MainServiceEvent()
+    data class ConnectionProblem(val message: String) : MainServiceEvent()
     data object StateStartSuccess : MainServiceEvent()
     data class StateStartFailure(val message: String? = null) : MainServiceEvent()
     data object StateStopSuccess : MainServiceEvent()
