@@ -559,9 +559,10 @@ class XrayConfigGenerator(private val context: GeneratorContext) {
             val bits = range.substringAfter('/', "").toIntOrNull()
             val valid = NetUtils.isIpAddress(range.substringBefore('/')) && bits != null && bits in 1..maxBits - 2
             if (!valid) throw ConfigGenerationException("Invalid FakeIP range: $range")
-            // Xray rejects a pool whose size is not strictly below the size of the subnet.
+            // Xray rejects a pool whose size is not strictly below the size of the subnet. Like
+            // v2rayN, IPv4 uses the whole subnet and IPv6 at most 65535 addresses.
             val hostBits = maxBits - bits
-            val size = if (hostBits >= 16) 65535L else (1L shl hostBits) - 1
+            val size = if (maxBits == 128 && hostBits >= 16) 65535L else (1L shl hostBits) - 1
             return obj("ipPool" to range, "poolSize" to size)
         }
         val v4 = pool(item.fakeIPRange.ifEmpty { Tags.FAKE_IP_RANGE }, 32)

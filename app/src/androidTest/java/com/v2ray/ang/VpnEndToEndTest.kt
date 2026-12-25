@@ -128,7 +128,7 @@ class VpnEndToEndTest {
         val before = daemonPid()
         assertNotNull("The VPN process was not found", before)
         Process.killProcess(checkNotNull(before))
-        waitFor("a new VPN process", 90) { daemonPid().let { it != null && it != before } }
+        waitFor("a new VPN process", 90, ::serviceState) { daemonPid().let { it != null && it != before } }
         waitFor("traffic after the process was killed", 60) { "site of steady" in request() }
     }
 
@@ -288,13 +288,19 @@ class VpnEndToEndTest {
         return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString() }
     }
 
-    private fun waitFor(what: String, seconds: Int, condition: () -> Boolean) {
+    /** What Android knows about the services of the app, for the message of a failed test. */
+    private fun serviceState(): String = shell(
+        "ps -A | grep ${context.packageName}; dumpsys activity services ${context.packageName} | grep -vE '^ *$' | head -70; " +
+            "logcat -d -b main,system,crash,events | grep -E '${context.packageName}|ActivityManager|am_|AndroidRuntime' | tail -80"
+    )
+
+    private fun waitFor(what: String, seconds: Int, details: () -> String = { "" }, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + seconds * 1000L
         while (System.currentTimeMillis() < end) {
             if (condition()) return
             Thread.sleep(500)
         }
-        throw AssertionError("Waited $seconds s for $what. Messages: $messages")
+        throw AssertionError("Waited $seconds s for $what. Messages: $messages\n${details()}")
     }
 
     /** CI collects the pictures from this folder. */
