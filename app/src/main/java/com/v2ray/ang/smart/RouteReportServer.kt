@@ -24,7 +24,9 @@ class RouteReportServer(private val onConnection: (host: String, port: Int, outb
     val port: Int get() = socket.localPort
 
     private val workers = ThreadPoolExecutor(1, 2, 10, TimeUnit.SECONDS, ArrayBlockingQueue(128),
-        { Thread(it, "route-report").apply { isDaemon = true } }, ThreadPoolExecutor.DiscardOldestPolicy())
+        { Thread(it, "route-report").apply { isDaemon = true } },
+        // Too many at once, or already closed: a lost report only means that a site is checked later.
+        { task, _ -> (task as Report).client.close() })
     private val acceptor = Thread({
         while (!socket.isClosed) {
             val client = try {
@@ -32,15 +34,19 @@ class RouteReportServer(private val onConnection: (host: String, port: Int, outb
             } catch (_: IOException) {
                 break
             }
-            workers.execute { handle(client) }
+            workers.execute(Report(client))
         }
     }, "route-report-accept").apply { isDaemon = true }
+
+    private inner class Report(val client: Socket) : Runnable {
+        override fun run() = handle(client)
+    }
 
     fun start() = acceptor.start()
 
     override fun close() {
         runCatching { socket.close() }
-        workers.shutdownNow()
+        workers.shutdownNow().forEach { (it as Report).client.close() }
     }
 
     private fun handle(client: Socket) = client.use {

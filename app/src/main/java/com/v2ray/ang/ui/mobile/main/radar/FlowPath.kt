@@ -124,11 +124,17 @@ internal fun SpeedWave(live: LiveConnection, connected: Boolean, clock: RadarClo
             }
             val path = Path()
             path.moveTo(points[0].x, points[0].y)
+            // Catmull-Rom: the curve passes every sample without a step between two of them.
             for (index in 1..points.lastIndex) {
                 val from = points[index - 1]
                 val to = points[index]
-                val half = (from.x + to.x) / 2f
-                path.cubicTo(half, from.y, half, to.y, to.x, to.y)
+                val before = points[(index - 2).coerceAtLeast(0)]
+                val after = points[(index + 1).coerceAtMost(points.lastIndex)]
+                path.cubicTo(
+                    from.x + (to.x - before.x) / 6f, (from.y + (to.y - before.y) / 6f).coerceAtMost(base),
+                    to.x - (after.x - from.x) / 6f, (to.y - (after.y - from.y) / 6f).coerceAtMost(base),
+                    to.x, to.y,
+                )
             }
             return path
         }
