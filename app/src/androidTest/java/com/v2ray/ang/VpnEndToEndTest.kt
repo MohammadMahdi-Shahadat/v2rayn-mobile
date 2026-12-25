@@ -125,11 +125,21 @@ class VpnEndToEndTest {
         }
         waitFor("traffic after coming back to the Wi-Fi", 60) { "site of steady" in request() }
 
-        val before = daemonPid()
-        assertNotNull("The VPN process was not found", before)
-        Process.killProcess(checkNotNull(before))
-        waitFor("a new VPN process", 90, ::serviceState) { daemonPid().let { it != null && it != before } }
-        waitFor("traffic after the process was killed", 60) { "site of steady" in request() }
+        // Twice, because the restarted services must be able to do it again.
+        repeat(2) {
+            val before = daemonPid()
+            assertNotNull("The VPN process was not found", before)
+            Process.killProcess(checkNotNull(before))
+            waitFor("a new VPN process", 60, ::serviceState) { daemonPid().let { it != null && it != before } }
+            waitFor("traffic after the process was killed", 60, ::serviceState) { "site of steady" in request() }
+        }
+
+        // Switched off on purpose, it must stay off.
+        LauncherManager.stopService(context)
+        waitFor("the VPN to stop", 30) { "site of" !in request() }
+        Process.killProcess(checkNotNull(daemonPid()))
+        Thread.sleep(15_000)
+        assertFalse("The VPN came back although it was switched off", "site of" in request())
     }
 
     @Test

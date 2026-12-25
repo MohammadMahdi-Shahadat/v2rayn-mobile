@@ -244,6 +244,12 @@
                 android:value="vpn" />
         </service>
 
+        <!-- Must stay in the process of the VPN: its restart is what brings the VPN back. -->
+        <service
+            android:name=".service.RestartGuardService"
+            android:exported="false"
+            android:process=":daemon" />
+
         <service
             android:name=".service.CoreProxyOnlyService"
             android:exported="false"

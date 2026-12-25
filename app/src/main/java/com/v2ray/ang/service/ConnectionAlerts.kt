@@ -35,11 +35,13 @@ object ConnectionAlerts {
 
     fun onConnected(service: Service) {
         MmkvManager.encodeSettings(AppConfig.PREF_WAS_CONNECTED, true)
+        RestartGuardService.watch(service)
         MessageHelper.sendMsg2UI(service, AppConfig.MSG_CONNECTION_PROBLEM, "")
     }
 
     fun onDisconnected(service: Service) {
         MmkvManager.encodeSettings(AppConfig.PREF_WAS_CONNECTED, false)
+        RestartGuardService.release(service)
     }
 
     /** Another VPN app was started, or the permission was taken away in the system settings. */
