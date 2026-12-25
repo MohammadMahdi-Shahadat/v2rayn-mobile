@@ -167,6 +167,14 @@ class VpnEndToEndTest {
             LauncherManager.stopService(context)
             if (round % 3 != 0) waitFor("the VPN to stop in round $round", 20) { "site of" !in request() }
         }
+        // A stop at any moment while it is still connecting must win.
+        repeat(8) { round ->
+            LauncherManager.startService(context, server)
+            Thread.sleep(round * 80L)
+            LauncherManager.stopService(context)
+            Thread.sleep(2500)
+            assertFalse("Still connected after a stop ${round * 80} ms after the start\n${appState()}", "site of" in request())
+        }
     }
 
     @Test
@@ -282,17 +290,29 @@ class VpnEndToEndTest {
         assertEquals(1, AngConfigManager.importBatchConfig(link, AppConfig.DEFAULT_SUBSCRIPTION_ID, true).first)
     }
 
-    /** A small web site that gives the same kind of answer to every request. */
-    private fun answer(site: ServerSocket, body: () -> String) = Thread {
+    /**
+     * A small web site that gives the same kind of answer to every request. Every connection has
+     * its own thread and a time limit, because the health check also tries HTTPS, and a TLS
+     * greeting has no line end to wait for.
+     */
+    private fun answer(site: ServerSocket, body: () -> String) = background {
         while (!site.isClosed) runCatching {
-            site.accept().use { client ->
-                val input = client.getInputStream().bufferedReader()
-                while (!input.readLine().isNullOrEmpty()) Unit
-                val text = body()
-                client.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".toByteArray())
+            val client = site.accept()
+            background {
+                runCatching {
+                    client.use {
+                        it.soTimeout = 3000
+                        val input = it.getInputStream().bufferedReader()
+                        while (!input.readLine().isNullOrEmpty()) Unit
+                        val text = body()
+                        it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".toByteArray())
+                    }
+                }
             }
         }
-    }.apply { isDaemon = true }.start()
+    }
+
+    private fun background(block: () -> Unit) = Thread(block).apply { isDaemon = true }.start()
 
     private fun daemonPid(): Int? = context.getSystemService(ActivityManager::class.java)
         .runningAppProcesses.orEmpty().firstOrNull { it.processName.endsWith(":daemon") }?.pid

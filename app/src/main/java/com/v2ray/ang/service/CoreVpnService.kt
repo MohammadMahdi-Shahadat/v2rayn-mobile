@@ -23,21 +23,26 @@ import com.v2ray.ang.util.Utils
 import java.io.IOException
 import java.lang.ref.SoftReference
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Owns the VPN interface. All setup runs on one worker thread, so starts, restarts and their
- * results can never overlap, and a slow network cannot freeze the main thread.
+ * Owns the VPN interface. All setup runs on one worker thread that every instance shares, so
+ * starts, stops and restarts happen strictly one after the other, also when a new instance is
+ * created while the old one still closes its interface.
  */
 @SuppressLint("VpnServicePolicy")
 class CoreVpnService : VpnService(), ServiceControl {
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "vpn-setup") }
-
     @Volatile
     private var tunnel: ParcelFileDescriptor? = null
 
     @Volatile
     private var stopping = false
+
+    /** Counts the stops. A start is only valid as long as no stop came after it. */
+    private val stops = AtomicInteger()
+
+    @Volatile
+    private var lastStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -49,25 +54,19 @@ class CoreVpnService : VpnService(), ServiceControl {
         NotificationManager.ensureForeground()
         // A null intent means that Android restarted the service after its process was killed.
         if (intent == null) ConnectionAlerts.onServiceStart(this)
-        // A service instance that is shutting down cannot be reused; Android creates a new one.
-        if (stopping) return START_NOT_STICKY
-        onWorker { startTunnel() }
+        // Android keeps an instance until its interface is gone, so a start right after a stop can
+        // still arrive here. The worker then finishes the stop and starts again.
+        lastStartId = startId
+        stopping = false
+        val valid = stops.get()
+        worker.execute { startTunnel(valid) }
         return START_STICKY
     }
 
-    private fun onWorker(block: () -> Unit) {
-        try {
-            worker.execute(block)
-        } catch (_: RejectedExecutionException) {
-            LogUtil.w(AppConfig.TAG, "StartCore-VPN: Request ignored, the service is shutting down")
-        }
-    }
-
-    private fun startTunnel() {
-        // After a quick off and on the previous core may still be shutting down.
+    private fun startTunnel(valid: Int) {
         CoreServiceManager.awaitStopped()
         // Equivalent start commands (tile, boot, always-on) must not create a second tunnel.
-        if (stopping || CoreServiceManager.isRunning()) return
+        if (stops.get() != valid || CoreServiceManager.isRunning()) return
         val fresh = createInterface()
         if (fresh == null) {
             val message = AppLocaleManager.localizedContext(this).getString(R.string.error_vpn_interface)
@@ -76,7 +75,20 @@ class CoreVpnService : VpnService(), ServiceControl {
             return
         }
         tunnel = fresh
-        if (!CoreServiceManager.startCoreLoop(fresh) || stopping) stopService()
+        val started = CoreServiceManager.startCoreLoop(fresh)
+        when {
+            // The stop came while the core was starting and found nothing to stop. Its own task
+            // is next in the queue and closes the interface.
+            stops.get() != valid -> CoreServiceManager.stopCoreLoop()
+            !started -> stopService()
+        }
+    }
+
+    /** Runs after everything that was started before the stop. */
+    private fun finishStop() {
+        CoreServiceManager.awaitStopped(1_500L)
+        close(tunnel)
+        tunnel = null
     }
 
     /**
@@ -85,7 +97,7 @@ class CoreVpnService : VpnService(), ServiceControl {
      */
     override fun restartInPlace(): Boolean {
         if (stopping || tunnel == null) return false
-        onWorker {
+        worker.execute {
             val old = tunnel
             val fresh = if (stopping) null else createInterface()
             if (fresh != null) {
@@ -107,16 +119,15 @@ class CoreVpnService : VpnService(), ServiceControl {
     override fun stopService() {
         if (stopping) return
         stopping = true
+        stops.incrementAndGet()
+        val startId = lastStartId
         LogUtil.i(AppConfig.TAG, "StartCore-VPN: Stopping")
         CoreServiceManager.stopCoreLoop()
         // The service must be stopped before the interface closes, otherwise the core can keep
-        // its ports and the next start fails with "port in use".
-        stopSelf()
-        onWorker {
-            Thread.sleep(150)
-            closeTunnel()
-        }
-        worker.shutdown()
+        // its ports and the next start fails with "port in use". The id keeps this from cancelling
+        // a newer start that is already on its way.
+        stopSelf(startId)
+        worker.execute(::finishStop)
     }
 
     override fun onRevoke() {
@@ -128,9 +139,9 @@ class CoreVpnService : VpnService(), ServiceControl {
     override fun onDestroy() {
         if (!stopping) {
             stopping = true
+            stops.incrementAndGet()
             CoreServiceManager.stopCoreLoop()
-            worker.shutdown()
-            closeTunnel()
+            worker.execute(::finishStop)
         }
         NotificationManager.cancelNotification()
         super.onDestroy()
@@ -143,11 +154,6 @@ class CoreVpnService : VpnService(), ServiceControl {
 
     override fun attachBaseContext(newBase: Context?) {
         super.attachBaseContext(newBase?.let(AppLocaleManager::localizedContext))
-    }
-
-    private fun closeTunnel() {
-        close(tunnel)
-        tunnel = null
     }
 
     private fun close(descriptor: ParcelFileDescriptor?) {
@@ -228,4 +234,8 @@ class CoreVpnService : VpnService(), ServiceControl {
     }
 
     // endregion
+
+    private companion object {
+        val worker = Executors.newSingleThreadExecutor { Thread(it, "vpn-setup") }
+    }
 }
