@@ -141,6 +141,8 @@ object CoreServiceManager {
         val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
 
         LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop")
+        // The first connection after the installation can come before the app has unpacked them.
+        SettingsManager.initAssets(service, service.assets)
         SmartController.prepare(config)
         // The config holds the user's servers and keys, so it must never reach a log.
         val result = CoreConfigManager.getV2rayConfig(service, guid)

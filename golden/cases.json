@@ -1,0 +1,25 @@
+[
+  {"name": "iran-whitelist", "preset": "custom_routing_white_iran", "domainStrategy": "AsIs", "final": "proxy",
+   "dns": {"directDNS": "8.8.8.8", "remoteDNS": "https://cloudflare-dns.com/dns-query", "bootstrapDNS": "8.8.8.8", "addCommonHosts": true}},
+  {"name": "iran-ip-if-non-match", "preset": "custom_routing_white_iran", "domainStrategy": "IPIfNonMatch", "final": "proxy",
+   "dns": {"directDNS": "1.1.1.1,8.8.8.8", "remoteDNS": "https://dns.google/dns-query,1.1.1.1", "bootstrapDNS": "9.9.9.9", "directExpectedIPs": "geoip:ir", "serveStale": true, "parallelQuery": true}},
+  {"name": "blacklist", "preset": "custom_routing_black", "domainStrategy": "AsIs", "final": "direct",
+   "dns": {"directDNS": "8.8.8.8", "remoteDNS": "https://cloudflare-dns.com/dns-query", "bootstrapDNS": "8.8.8.8", "blockAAAAQuery": true}},
+  {"name": "global", "preset": "custom_routing_global", "domainStrategy": "IPOnDemand", "final": "proxy",
+   "dns": {"directDNS": "8.8.8.8", "remoteDNS": "tcp://8.8.8.8", "bootstrapDNS": "8.8.8.8", "hosts": "router.test 192.168.1.1\nalias.test example.com"}},
+  {"name": "china-whitelist", "preset": "custom_routing_white", "domainStrategy": "AsIs", "final": "proxy",
+   "dns": {"directDNS": "223.5.5.5", "remoteDNS": "https://cloudflare-dns.com/dns-query", "bootstrapDNS": "223.5.5.5", "directExpectedIPs": "geoip:cn"}},
+  {"name": "fake-ip", "preset": "custom_routing_white_iran", "domainStrategy": "AsIs", "final": "proxy",
+   "dns": {"directDNS": "8.8.8.8", "remoteDNS": "https://cloudflare-dns.com/dns-query", "bootstrapDNS": "8.8.8.8", "fakeIP": true, "globalFakeIp": true, "fakeIPRange": "198.18.0.0/15"}},
+  {"name": "mixed-rules", "domainStrategy": "IPIfNonMatch", "final": "block",
+   "rules": [
+     {"remarks": "ports", "port": "80,443,1000-2000", "network": "tcp", "outboundTag": "proxy", "enabled": true},
+     {"remarks": "both", "domain": ["domain:a.test", "full:b.test", "keyword:c", "regexp:d{1<COMMA>2}"], "ip": ["10.0.0.0/8", "geoip:ir"], "outboundTag": "direct", "enabled": true},
+     {"remarks": "disabled", "domain": ["geosite:google"], "outboundTag": "block", "enabled": false},
+     {"remarks": "protocol", "protocol": ["bittorrent"], "outboundTag": "block", "enabled": true},
+     {"remarks": "dns only", "domain": ["geosite:category-ir"], "outboundTag": "direct", "enabled": true, "ruleType": 2},
+     {"remarks": "routing only", "domain": ["domain:e.test"], "outboundTag": "direct", "enabled": true, "ruleType": 1},
+     {"remarks": "unknown server", "domain": ["domain:f.test"], "outboundTag": "No Such Server", "enabled": true}
+   ],
+   "dns": {"directDNS": "8.8.8.8", "remoteDNS": "https://cloudflare-dns.com/dns-query", "bootstrapDNS": "8.8.8.8"}}
+]

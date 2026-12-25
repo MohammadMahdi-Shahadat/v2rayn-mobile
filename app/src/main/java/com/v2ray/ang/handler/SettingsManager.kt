@@ -25,6 +25,7 @@ import com.v2ray.ang.util.LogUtil
 import com.v2ray.ang.util.Utils
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import kotlin.random.Random
 
 object SettingsManager {
@@ -141,7 +142,8 @@ object SettingsManager {
      * @return The HTTP port.
      */
     fun getHttpPort(): Int {
-        return getSocksPort() + if (Utils.isXray()) 0 else 1
+        // The "mixed" listener of Xray speaks SOCKS and HTTP on the same port.
+        return getSocksPort()
     }
 
     private fun IsDynamicSocksPort(): Boolean {
@@ -167,10 +169,13 @@ object SettingsManager {
                 ?.filter { !File(extFolder, it).exists() }
                 ?.forEach {
                     val target = File(extFolder, it)
-                    assets.open(it).use { input ->
-                        FileOutputStream(target).use { output ->
-                            input.copyTo(output)
-                        }
+                    // Renamed at the end: a copy that was cut off must never look like a geo file.
+                    val temp = File.createTempFile(it, ".part", File(extFolder))
+                    try {
+                        assets.open(it).use { input -> FileOutputStream(temp).use(input::copyTo) }
+                        if (!temp.renameTo(target)) throw IOException("Cannot move the file into place")
+                    } finally {
+                        temp.delete()
                     }
                     LogUtil.i(AppConfig.TAG, "Copied from apk assets folder to ${target.absolutePath}")
                 }

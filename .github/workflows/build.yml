@@ -1,0 +1,211 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Test, build and sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+          cmdline-tools-version: '14742923'
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Download the Xray core
+        run: scripts/fetch.sh tools
+
+      - name: Unit tests with the real Xray core
+        env:
+          XRAY_BIN: ${{ github.workspace }}/.tools/xray
+          XRAY_LOCATION_ASSET: ${{ github.workspace }}/.tools/geo
+          REQUIRE_XRAY: '1'
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Lint (report only)
+        run: ./gradlew lintDebug || true
+
+      - name: Prepare the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          store="$RUNNER_TEMP/release.p12"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$store"
+            echo "KEYSTORE_PASSWORD=$SECRET_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_NOTE=" >> "$GITHUB_ENV"
+          else
+            echo "::warning::The signing secrets are not set. This APK gets a temporary key, so a later version cannot update it."
+            password=$(openssl rand -hex 24)
+            echo "::add-mask::$password"
+            keytool -genkeypair -storetype PKCS12 -keystore "$store" -storepass "$password" -alias v2rayn \
+              -keyalg RSA -keysize 4096 -validity 60 -dname "CN=Temporary key"
+            echo "KEYSTORE_PASSWORD=$password" >> "$GITHUB_ENV"
+            echo "KEY_NOTE=_temporary-key" >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE_FILE=$store" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=v2rayn" >> "$GITHUB_ENV"
+
+      - name: Build the release APK
+        env:
+          APP_VERSION_CODE: ${{ github.run_number }}
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Verify the APK
+        run: |
+          mkdir -p out
+          version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          name="v2rayN-Mobile_${version}-${GITHUB_RUN_NUMBER}_arm64-v8a${KEY_NOTE}"
+          cp app/build/outputs/apk/release/*.apk "out/$name.apk"
+          scripts/verify-apk.sh "out/$name.apk" "out/$name.txt"
+          { echo '```'; cat "out/$name.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2rayN-Mobile-arm64-v8a
+          path: out/
+          if-no-files-found: error
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports
+          path: app/build/reports/
+          if-no-files-found: ignore
+
+      - name: Delete the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+
+  golden:
+    name: Compare with v2rayN for Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read the versions
+        run: cat versions.env >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: 2dust/v2rayN
+          ref: ${{ env.V2RAYN_TAG }}
+          path: upstream
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Generate the reference configs with v2rayN's own code
+        working-directory: upstream
+        env:
+          GOLDEN_CASES: ${{ github.workspace }}/golden/cases.json
+          GOLDEN_ASSETS: ${{ github.workspace }}/app/src/main/assets
+          GOLDEN_DIR: ${{ github.workspace }}/.golden
+        run: |
+          cp ../golden/GoldenExport.cs v2rayN/ServiceLib.Tests/CoreConfig/V2ray/
+          dotnet test --project v2rayN/ServiceLib.Tests -c Release -- --treenode-filter "/*/*/GoldenExport/*"
+          ls -l "$GOLDEN_DIR"
+
+      - name: Compare
+        env:
+          GOLDEN_DIR: ${{ github.workspace }}/.golden
+          REQUIRE_GOLDEN: '1'
+        run: |
+          scripts/fetch.sh
+          ./gradlew testDebugUnitTest --tests '*GoldenTest*' --stacktrace
+
+      - name: Upload the reference configs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: golden
+          path: |
+            .golden/
+            app/build/reports/tests/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  emulator:
+    name: VPN test on an Android 14 emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Download the Xray core
+        run: scripts/fetch.sh
+
+      - name: Build before the emulator starts
+        run: ./gradlew assembleDebug assembleDebugAndroidTest -PABI_FILTERS=x86_64 --stacktrace
+
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: false
+          script: scripts/emulator-test.sh
+
+      - name: Upload the results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator
+          path: emulator-results/
+          if-no-files-found: ignore
