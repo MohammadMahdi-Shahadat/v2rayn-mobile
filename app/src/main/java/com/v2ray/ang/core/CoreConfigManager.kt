@@ -109,8 +109,11 @@ object CoreConfigManager {
     private fun requireProfile(context: Context, guid: String): ProfileItem = MmkvManager.decodeServerConfig(guid)
         ?: throw ConfigGenerationException(text(context, R.string.toast_config_file_invalid))
 
+    /** Unit tests have no resources, so they put their own lookup here. */
+    internal var lookUpText: (Context, Int) -> String = { context, id -> AppLocaleManager.localizedContext(context).getString(id) }
+
     private fun text(context: Context, id: Int, vararg args: Any): String =
-        AppLocaleManager.localizedContext(context).getString(id, *args)
+        lookUpText(context, id).let { if (args.isEmpty()) it else it.format(*args) }
 
     private fun generatorSettings(): GeneratorSettings {
         val vpn = SettingsManager.isVpnMode()

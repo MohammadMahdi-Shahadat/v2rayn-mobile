@@ -35,11 +35,11 @@ object SpeedtestManager {
 
             return System.currentTimeMillis() - start
         } catch (e: UnknownHostException) {
-            LogUtil.e(AppConfig.TAG, "Unknown host: $url", e)
+            LogUtil.e(AppConfig.TAG, "Unknown host", e)
         } catch (e: IOException) {
-            LogUtil.e(AppConfig.TAG, "socketConnectTime IOException: ${e.message}")
+            LogUtil.e(AppConfig.TAG, "No TCP connection: ${e.javaClass.simpleName}")
         } catch (e: Exception) {
-            LogUtil.e(AppConfig.TAG, "Failed to establish socket connection to $url:$port", e)
+            LogUtil.e(AppConfig.TAG, "Failed to establish a TCP connection", e)
         } finally {
             socket?.let { s ->
                 try {

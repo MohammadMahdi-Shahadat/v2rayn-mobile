@@ -55,14 +55,8 @@ object LogUtil {
     private fun log(priority: Int, tag: String, message: String, throwable: Throwable? = null) {
         if (!isEnabled(priority)) return
 
-        when {
-            throwable == null -> Log.println(priority, tag, message)
-            priority >= Log.ERROR -> Log.e(tag, message, throwable)
-            priority == Log.WARN -> Log.w(tag, message, throwable)
-            priority == Log.INFO -> Log.i(tag, message, throwable)
-            priority == Log.DEBUG -> Log.d(tag, message, throwable)
-            else -> Log.v(tag, message, throwable)
-        }
+        val text = LogRedactor.message(message)
+        Log.println(priority, tag, if (throwable == null) text else text + "\n" + LogRedactor.stackTrace(throwable))
     }
 
     fun d(tag: String = AppConfig.TAG, message: String) = log(Log.DEBUG, tag, message)

@@ -110,7 +110,8 @@ class XrayConfigGenerator(private val context: GeneratorContext) {
 
     fun generate(): JsonObject {
         val config = JsonObject()
-        config.add("log", obj("loglevel" to settings.logLevel))
+        // The live log shows where traffic goes, but no complete addresses.
+        config.add("log", obj("loglevel" to settings.logLevel, "maskAddress" to "half"))
         config.add("inbounds", buildInbounds())
         genOutbounds()
         genRouting()

@@ -79,8 +79,8 @@ internal data class ServerRowUiModel(
     val statistics: String,
     val typeDescription: String,
     val testDelayMillis: Long,
-    val downloadSpeed: Long,
     val subscriptionBadge: String,
+    val downloadSpeed: Long = 0L,
 )
 
 internal data class ServerGroupUiState(

@@ -48,4 +48,21 @@ class GeoDataTest {
         }
         assertThrows(IOException::class.java) { GeoData.categories(File("/nonexistent/geoip.dat")) }
     }
+
+    @Test
+    fun `missing files and categories are named before the core sees them`() {
+        val folder = File.createTempFile("geo", "").let { it.delete(); it.mkdirs(); it }
+        try {
+            File(folder, "geoip.dat").writeBytes(entry("IR", cidr("5.160.0.0", 16)))
+            fun check(json: String) = GeoCheck.problem(com.google.gson.JsonParser.parseString(json).asJsonObject, folder)
+            assertEquals(null, check("""{"routing":{"rules":[{"ip":["geoip:ir","!geoip:IR","1.1.1.1"],"domain":["full:a.ir"]}]}}"""))
+            assertEquals(GeoCheck.Problem.MissingCategory("xx", "geoip.dat"), check("""{"routing":{"rules":[{"ip":["geoip:xx"]}]}}"""))
+            assertEquals(GeoCheck.Problem.MissingFile("geosite.dat"), check("""{"dns":{"servers":[{"address":"1.1.1.1","domains":["geosite:category-ir"]}]}}"""))
+            assertEquals(GeoCheck.Problem.MissingFile("geosite.dat"), check("""{"dns":{"hosts":{"geosite:category-ads":"127.0.0.1"}}}"""))
+            assertEquals(GeoCheck.Problem.MissingFile("my.dat"), check("""{"routing":{"rules":[{"ip":["ext:my.dat:list"]}]}}"""))
+            // A replaced file must not be answered from the cache.
+            File(folder, "geoip.dat").writeBytes(entry("XX", cidr("5.0.0.0", 8), cidr("6.0.0.0", 8)))
+            assertEquals(null, check("""{"routing":{"rules":[{"ip":["geoip:xx"]}]}}"""))
+        } finally { folder.deleteRecursively() }
+    }
 }

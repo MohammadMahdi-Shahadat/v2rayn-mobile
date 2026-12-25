@@ -137,7 +137,7 @@ class RealCoreTest {
     }
 
     /** Answers every request with a fixed status; stands for "the site as seen from one country". */
-    private fun startSite(status: Int): Int {
+    private fun startSite(status: Int, bodyBytes: Int = 0): Int {
         val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         closing.add(server)
         Thread {
@@ -145,7 +145,11 @@ class RealCoreTest {
                 server.accept().use { client ->
                     val input = client.getInputStream().bufferedReader()
                     while (!input.readLine().isNullOrEmpty()) Unit
-                    client.getOutputStream().write("HTTP/1.1 $status X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                    val output = client.getOutputStream()
+                    output.write("HTTP/1.1 $status X\r\nContent-Length: $bodyBytes\r\nConnection: close\r\n\r\n".toByteArray())
+                    val chunk = ByteArray(64 * 1024)
+                    var left = bodyBytes
+                    while (left > 0) { val count = minOf(left, chunk.size); output.write(chunk, 0, count); left -= count }
                 }
             }
         }.apply { isDaemon = true }.start()
@@ -179,6 +183,41 @@ class RealCoreTest {
 
         repeat(50) { if (reports.isEmpty()) Thread.sleep(50) }
         assertEquals(listOf(Triple("refused.example.com", 80, "proxy")), reports.toList())
+    }
+
+    @Test
+    fun `live probes tell a refusing a working and a dead server apart`() = withCore { bin ->
+        val nodes = listOf(vless("a", startServer(bin, startSite(403))), vless("b", startServer(bin, startSite(200))), vless("dead", freePort()))
+        val ports = List(3) { freePort() }
+        val config = XrayConfigGenerator.probeConfig(nodes, ports, "probe", "pw")
+        startCore(bin, XrayConfigGenerator.toText(config), ports[0])
+        val probe = SiteProbe(timeoutMs = 4000)
+        val outcomes = ports.map { probe.probe("site.example.com", ProxyEndpoint(it, "probe", "pw"), 80) }
+        assertEquals(listOf(403, 200, null), outcomes.map { it.status })
+        assertEquals(listOf(false, true, false), outcomes.map { it.works })
+        // Without the password another app on the phone gets nothing.
+        assertEquals(null, probe.probe("site.example.com", ProxyEndpoint(ports[1]), 80).status)
+    }
+
+    @Test
+    fun `live speed test measures a download through a server`() = withCore { bin ->
+        val port = freePort()
+        startCore(bin, XrayConfigGenerator.toText(XrayConfigGenerator.probeConfig(
+            listOf(vless("a", startServer(bin, startSite(200, bodyBytes = 30_000_000)))), listOf(port), "probe", "pw")), port)
+        val speed = SiteProbe().measureDownload("http://file.example.com/50mb.test", ProxyEndpoint(port, "probe", "pw"), 5000)
+        assertTrue(speed > 1_000_000, "speed $speed")
+        assertEquals(-1L, SiteProbe(timeoutMs = 2000).measureDownload("http://file.example.com/x", ProxyEndpoint(freePort()), 1000))
+        assertEquals(-1L, SiteProbe().measureDownload("nonsense", ProxyEndpoint(port, "probe", "pw"), 1000))
+    }
+
+    @Test
+    fun `every preset finds its geo categories in the bundled files`() = withCore {
+        val folder = File(checkNotNull(System.getenv("XRAY_LOCATION_ASSET")))
+        for (name in listOf("white_iran", "white", "black", "global")) {
+            assertEquals(null, GeoCheck.problem(generate(vless("a", 443, "vps.example.com"), preset(name)), folder), name)
+        }
+        val bad = generate(vless("a", 443), RoutingItem(rules = listOf(RulesItem(outboundTag = "direct", domain = listOf("geosite:no-such-list")))))
+        assertEquals(GeoCheck.Problem.MissingCategory("no-such-list", "geosite.dat"), GeoCheck.problem(bad, folder))
     }
 
     @Test

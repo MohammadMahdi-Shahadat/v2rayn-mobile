@@ -94,7 +94,7 @@ object HttpUtil {
 
             val ipList = sortedAddresses.mapNotNull { it.hostAddress }
 
-            LogUtil.i(AppConfig.TAG, "Resolved IPs for $host: ${ipList.joinToString()}")
+            LogUtil.i(AppConfig.TAG, "A host name was resolved to ${ipList.size} addresses")
 
             return ipList
         } catch (e: Exception) {
