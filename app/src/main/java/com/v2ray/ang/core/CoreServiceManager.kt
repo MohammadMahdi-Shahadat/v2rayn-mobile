@@ -280,8 +280,14 @@ object CoreServiceManager {
 
             coreController.stopLoop()
             launchCore(service, tunFd, isReload = true)
-            // A stop that arrived meanwhile found no running core, so finish it here.
-            if (stopRequested) coreController.stopLoop()
+            if (stopRequested) {
+                // A stop that arrived meanwhile found no running core, so finish it here.
+                coreController.stopLoop()
+                ConnectionAlerts.onDisconnected(service)
+                NotificationManager.cancelNotification()
+                SmartController.stop()
+                return false
+            }
             ConnectionAlerts.onConnected(service)
 
             LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")

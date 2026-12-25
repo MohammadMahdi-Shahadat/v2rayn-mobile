@@ -2,6 +2,7 @@ package com.v2ray.ang
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.Instrumentation
 import android.app.UiAutomation
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -11,6 +12,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.VpnService
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Base64
@@ -27,6 +29,7 @@ import com.v2ray.ang.dto.entities.SubscriptionItem
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.SettingsManager
+import com.v2ray.ang.handler.V2rayNSettings
 import com.v2ray.ang.service.QSTileService
 import com.v2ray.ang.ui.mobile.compose.ThemeManager
 import com.v2ray.ang.ui.mobile.main.MainActivity
@@ -39,7 +42,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.File
 import java.net.InetAddress
@@ -64,8 +69,15 @@ class VpnEndToEndTest {
         }
     }
 
+    @get:Rule
+    val testName = TestName()
+
+    @Volatile
+    private var lastAnswer = ""
+
     @Before
     fun setUp() {
+        progress("starts")
         shell("appops set ${context.packageName} ACTIVATE_VPN allow")
         shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
         ContextCompat.registerReceiver(context, receiver, IntentFilter(AppConfig.BROADCAST_ACTION_ACTIVITY), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -73,11 +85,13 @@ class VpnEndToEndTest {
         SettingsManager.initAssets(context, context.assets)
         // The servers below answer everything with plain HTTP, so the health check must use it too.
         MmkvManager.encodeSettings(AppConfig.PREF_DELAY_TEST_URL, "http://check.example.com/generate_204")
+        MmkvManager.encodeSettings(AppConfig.PREF_LOGLEVEL, "info")
         CoreNativeManager.initCoreEnv(context)
     }
 
     @After
     fun tearDown() {
+        progress("ends")
         LauncherManager.stopService(context)
         Thread.sleep(1500)
         servers.values.forEach { runCatching { it.stopLoop() } }
@@ -288,8 +302,8 @@ class VpnEndToEndTest {
 
     /** One web request of another app. The address is public, so the rules send it to the server. */
     private fun request(): String = shell(
-        "(printf 'GET / HTTP/1.1\\r\\nHost: any.example.com\\r\\nConnection: close\\r\\n\\r\\n'; sleep 2) | nc -w 6 93.184.215.14 80"
-    )
+        "(printf 'GET / HTTP/1.1\\r\\nHost: any.example.com\\r\\nConnection: close\\r\\n\\r\\n'; sleep 2) | nc -w 6 93.184.215.14 80 2>&1"
+    ).also { lastAnswer = it.take(300) }
 
     private fun shell(script: String): String {
         val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -298,13 +312,26 @@ class VpnEndToEndTest {
         return ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes().decodeToString() }
     }
 
+    /** Shows in the output of "am instrument" which test runs and since when. */
+    private fun progress(state: String) = instrumentation.sendStatus(0, Bundle().apply {
+        putString(Instrumentation.REPORT_KEY_STREAMRESULT, "\n[${System.currentTimeMillis() / 1000}] ${testName.methodName} $state\n")
+    })
+
+    /** What the app itself did last. Only the servers of this test can be in there. */
+    private fun appState(): String {
+        val selected = MmkvManager.getSelectServer()
+        return "Last answer: '$lastAnswer'\nSelected: ${selected?.let { MmkvManager.decodeServerConfig(it)?.remarks }}\n" +
+            "Site routes: ${V2rayNSettings.siteRoutes()}\n" +
+            shell("ps -A | grep ${context.packageName}; logcat -d | grep -E ' (${context.packageName}|GoLog) *:|VpnService|Vpn  |AndroidRuntime' | tail -70")
+    }
+
     /** What Android knows about the services of the app, for the message of a failed test. */
     private fun serviceState(): String = shell(
         "ps -A | grep ${context.packageName}; dumpsys activity services ${context.packageName} | grep -vE '^ *$' | head -70; " +
             "logcat -d -b main,system,crash,events | grep -E '${context.packageName}|ActivityManager|am_|AndroidRuntime' | tail -80"
     )
 
-    private fun waitFor(what: String, seconds: Int, details: () -> String = { "" }, condition: () -> Boolean) {
+    private fun waitFor(what: String, seconds: Int, details: () -> String = ::appState, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + seconds * 1000L
         while (System.currentTimeMillis() < end) {
             if (condition()) return
