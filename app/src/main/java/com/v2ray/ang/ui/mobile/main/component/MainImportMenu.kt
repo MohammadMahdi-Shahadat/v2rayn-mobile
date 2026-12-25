@@ -29,6 +29,7 @@ internal enum class ImportMenuAction(@StringRes val labelRes: Int, val action: M
 }
 
 enum class MainMoreMenuAction(@StringRes val labelRes: Int) {
+    PickFastest(R.string.pick_fastest),
     RestartService(R.string.title_service_restart),
     DeleteAll(R.string.title_del_all_config),
     DeleteDuplicate(R.string.title_del_duplicate_config),

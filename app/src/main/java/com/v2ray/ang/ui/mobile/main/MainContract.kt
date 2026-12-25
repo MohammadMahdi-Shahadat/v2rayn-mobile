@@ -49,6 +49,7 @@ sealed interface MainAction {
     data object TestAllServers : MainAction
     data object TestRealAllServers : MainAction
     data object TestSpeedAllServers : MainAction
+    data object PickFastestServer : MainAction
     data class TestServerSpeed(val guid: String) : MainAction
     data object StopTests : MainAction
     data object RemoveAllServers : MainAction

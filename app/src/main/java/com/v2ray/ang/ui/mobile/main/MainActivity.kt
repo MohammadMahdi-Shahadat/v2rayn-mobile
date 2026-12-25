@@ -117,7 +117,7 @@ open class MainActivity : HelperBaseComponentActivity() {
     private fun handleRefreshIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT, false) == true) {
             intent.removeExtra(AppConfig.EXTRA_REFRESH_AFTER_IMPORT)
-            mainViewModel.onAction(MainAction.RefreshGroups)
+            mainViewModel.loadNewSubscriptions()
         }
         // The tile and the widget cannot show the VPN question themselves.
         if (intent?.getBooleanExtra(AppConfig.EXTRA_CONNECT, false) == true) {

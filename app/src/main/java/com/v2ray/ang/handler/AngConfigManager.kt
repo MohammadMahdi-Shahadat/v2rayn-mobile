@@ -653,6 +653,8 @@ object AngConfigManager {
         val subItem = SubscriptionItem()
         subItem.remarks = uri.fragment ?: "import sub"
         subItem.url = url
+        // Server lists change often, so a subscription keeps itself fresh unless the user says otherwise.
+        subItem.autoUpdate = true
         MmkvManager.encodeSubscription("", subItem)
         return 1
     }

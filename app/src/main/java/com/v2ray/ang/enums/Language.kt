@@ -8,20 +8,9 @@ enum class Language(
     val languageTag: String,
     val nativeName: String,
 ) {
-    AUTO("auto", "", "auto"),
-    ENGLISH("en", "en", "English"),
-    CHINA("zh-rCN", "zh-CN", "中文简体"),
-    TRADITIONAL_CHINESE("zh-rTW", "zh-TW", "中文繁體"),
-    VIETNAMESE("vi", "vi", "Tiếng Việt"),
-    RUSSIAN("ru", "ru", "Русский"),
+    AUTO("auto", "", "خودکار / Auto"),
     PERSIAN("fa", "fa", "فارسی"),
-    ARABIC("ar", "ar", "عربي"),
-    AZERBAIJANI("az", "az", "Azərbaycanca"),
-    BANGLA("bn", "bn", "বাংলা"),
-    BAKHTIARI("bqi-rIR", "bqi-IR", "لۊری بختیاری"),
-    PORTUGUESE_BR("pt-rBR", "pt-BR", "Português (Brasil)"),
-    PORTUGUESE_PT("pt-rPT", "pt-PT", "Português (Portugal)"),
-    PASHTO("ps", "ps", "پښتو");
+    ENGLISH("en", "en", "English");
 
     val locale: Locale?
         get() = languageTag.takeIf { it.isNotEmpty() }?.let(Locale::forLanguageTag)
@@ -53,16 +42,6 @@ enum class Language(
             }?.let { return it }
 
             val locale = Locale.forLanguageTag(languageTag)
-            if (locale.language == "zh") {
-                return if (
-                    locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")
-                ) {
-                    TRADITIONAL_CHINESE
-                } else {
-                    CHINA
-                }
-            }
-
             return entries.find { lang ->
                 val l = lang.locale ?: return@find false
                 l.language == locale.language && (l.country.isEmpty() || l.country == locale.country)

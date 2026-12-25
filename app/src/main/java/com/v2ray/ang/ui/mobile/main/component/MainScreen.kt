@@ -39,6 +39,7 @@ import com.v2ray.ang.ui.mobile.compose.LocalDarkTheme
 import com.v2ray.ang.ui.mobile.compose.QRCodeDialog
 import com.v2ray.ang.ui.mobile.compose.SubscriptionUpdateDialog
 import com.v2ray.ang.ui.mobile.main.MainAction
+import com.v2ray.ang.ui.mobile.main.MainStatus
 import com.v2ray.ang.ui.mobile.main.radar.ConnectionHero
 import com.v2ray.ang.vm.MainViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -184,6 +185,7 @@ fun MainScreen(
                     onAction = onAction,
                     onMoreMenuAction = { action ->
                         when (action) {
+                            MainMoreMenuAction.PickFastest -> onAction(MainAction.PickFastestServer)
                             MainMoreMenuAction.RestartService -> onAction(MainAction.RestartService)
                             MainMoreMenuAction.DeleteAll -> showDelAllConfirm = true
                             MainMoreMenuAction.DeleteDuplicate -> showDelDuplicateConfirm = true
@@ -231,6 +233,10 @@ fun MainScreen(
                                 MmkvManager.encodeSettings(AppConfig.PREF_RADAR_EXPANDED, it)
                             },
                             onToggle = { onAction(MainAction.ToggleService) },
+                            onPing = { onAction(MainAction.TestCurrentServer) },
+                            onPickFastest = { onAction(MainAction.PickFastestServer) },
+                            isTesting = uiState.isTesting,
+                            pingMillis = (uiState.status as? MainStatus.ConnectionTest)?.result?.delayMillis,
                         )
                         if (groups.size > 1) {
                             GroupTabBar(

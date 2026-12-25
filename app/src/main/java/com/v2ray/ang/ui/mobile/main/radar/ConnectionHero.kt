@@ -51,6 +51,10 @@ fun ConnectionHero(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onToggle: () -> Unit,
+    onPing: () -> Unit,
+    onPickFastest: () -> Unit,
+    isTesting: Boolean,
+    pingMillis: Long?,
     modifier: Modifier = Modifier,
 ) {
     if (LocalConfiguration.current.screenHeightDp < MIN_SCREEN_HEIGHT_DP) return
@@ -60,7 +64,19 @@ fun ConnectionHero(
             enter = expandVertically(tween(350)) + fadeIn(tween(350)),
             exit = shrinkVertically(tween(300)) + fadeOut(tween(200)),
         ) {
-            HeroContent(isRunning, isConnecting, serverName, dots, live, onToggle)
+            Box {
+                HeroContent(isRunning, isConnecting, serverName, dots, live, onToggle)
+                Pill(stringResource(R.string.pick_fastest_short), !isTesting, onPickFastest, Modifier.align(Alignment.TopStart))
+                if (isRunning) Pill(
+                    when {
+                        isTesting -> "…"
+                        pingMillis == null -> stringResource(R.string.hero_ping)
+                        pingMillis < 0 -> "×"
+                        else -> "$pingMillis ms"
+                    },
+                    !isTesting, onPing, Modifier.align(Alignment.TopEnd),
+                )
+            }
         }
         val turn by animateFloatAsState(if (expanded) 180f else 0f, tween(300), label = "turn")
         Box(
@@ -76,6 +92,19 @@ fun ConnectionHero(
                 tint = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.rotate(turn),
             )
+        }
+    }
+}
+
+@Composable
+private fun Pill(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    Surface(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f),
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        AnimatedContent(text, label = "pill") { shown ->
+            Text(shown, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
         }
     }
 }

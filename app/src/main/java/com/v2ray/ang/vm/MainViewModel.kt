@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.v2ray.ang.AppConfig
 import com.v2ray.ang.R
+import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.dto.ConnectionTestResult
 import com.v2ray.ang.dto.GroupMapItem
 import com.v2ray.ang.dto.LocateTarget
@@ -301,6 +302,7 @@ class MainViewModel(
     private val testRequests = MainTestRequests()
     private var bulkTestJob: Job? = null
     private var speedTestJob: Job? = null
+    private var pickAfterTestId: String? = null
 
     private val initialPageReady = CompletableDeferred<Unit>()
 
@@ -480,6 +482,7 @@ class MainViewModel(
             MainAction.RefreshGroups -> setupGroupTab(forceRefresh = true)
             MainAction.TestAllServers -> testAllRealPing(true)
             MainAction.TestRealAllServers -> testAllRealPing()
+            MainAction.PickFastestServer -> pickFastestServer()
             MainAction.TestSpeedAllServers -> testSpeed(currentServers().filterNot { it.profile.configType.isComplexType() }.map { it.guid })
             is MainAction.TestServerSpeed -> testSpeed(listOf(action.guid))
             MainAction.StopTests -> cancelAllPing()
@@ -752,7 +755,7 @@ class MainViewModel(
                             setupGroupTab(forceRefresh = true)
                         }
 
-                        countSub > 0 -> setupGroupTab(forceRefresh = true)
+                        countSub > 0 -> loadNewSubscriptions()
                         else -> toastError(R.string.toast_failure)
                     }
                 } catch (cancelled: CancellationException) {
@@ -762,6 +765,18 @@ class MainViewModel(
                     toastError(R.string.toast_failure)
                 }
             }
+        }
+    }
+
+    /** A subscription that was just added is still empty, so its servers are fetched right away. */
+    fun loadNewSubscriptions() {
+        viewModelScope.launch {
+            setupGroupTab(forceRefresh = true).join()
+            val fresh = withContext(ioDispatcher) {
+                MmkvManager.decodeSubscriptions().filter { it.subscription.url.isNotEmpty() && it.subscription.lastUpdated <= 0L }.map { it.guid }
+            }
+            fresh.forEach(::updateSubscriptionsOnly)
+            withContext(ioDispatcher) { syncSubscriptions() }
         }
     }
 
@@ -1102,6 +1117,38 @@ class MainViewModel(
         }
     }
 
+    /** Measures every server of the visible group and selects the one with the shortest delay. */
+    private fun pickFastestServer() {
+        if (currentServers().none { !it.profile.configType.isComplexType() }) {
+            toast(R.string.speed_test_no_server)
+            return
+        }
+        testAllRealPing()
+        pickAfterTestId = testRequests.bulk?.id
+    }
+
+    private fun selectFastest(groupId: String) {
+        viewModelScope.launch {
+            val best = withContext(ioDispatcher) {
+                getServerGuidList(groupId)
+                    .mapNotNull { guid -> decodeAffiliationInfo(guid)?.testDelayMillis?.takeIf { it > 0 }?.let { guid to it } }
+                    .minByOrNull { it.second }
+            }
+            if (best == null) {
+                toastError(R.string.alert_servers_down_title)
+                return@launch
+            }
+            val name = withContext(ioDispatcher) { decodeServerConfig(best.first)?.remarks.orEmpty() }
+            toastSuccess(getString(R.string.pick_fastest_done, name, best.second))
+            if (best.first == uiState.value.selectedGuid) return@launch
+            updateSelectedGuid(best.first)
+            if (uiState.value.isRunning) {
+                onConnectRequested()
+                LauncherManager.restartService(app)
+            }
+        }
+    }
+
     /** Downloads through one server after the other; together they would share the bandwidth. */
     private fun testSpeed(guids: List<String>) {
         cancelAllPing()
@@ -1155,7 +1202,10 @@ class MainViewModel(
     }
 
     private fun onTestsFinished(requestId: String, cancelled: Boolean = false) {
-        if (testRequests.completeBulk(requestId) == null) return
+        val request = testRequests.completeBulk(requestId) ?: return
+        val pick = pickAfterTestId == requestId
+        pickAfterTestId = null
+        if (pick && !cancelled) selectFastest(request.groupId)
         // The service may have saved results that the UI hasn't flushed yet.
         if (cancelled) cancelPendingTestResults()
         resetTestStatus()

@@ -55,6 +55,7 @@ import com.v2ray.ang.dto.entities.ServersCache
 import com.v2ray.ang.extension.isComplexType
 import com.v2ray.ang.extension.moveItem
 import com.v2ray.ang.extension.nullIfBlank
+import com.v2ray.ang.extension.toSpeedString
 import com.v2ray.ang.handler.AngConfigManager
 import com.v2ray.ang.ui.mobile.compose.ItemDivider
 import com.v2ray.ang.ui.mobile.compose.ReorderableGridItem
@@ -64,6 +65,7 @@ import com.v2ray.ang.ui.mobile.compose.colorPing
 import com.v2ray.ang.ui.mobile.compose.colorPingRed
 import com.v2ray.ang.ui.mobile.compose.verticalScrollbar
 import com.v2ray.ang.ui.mobile.main.MainAction
+import com.v2ray.ang.ui.mobile.main.radar.SignalBars
 import com.v2ray.ang.vm.MainViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
@@ -486,16 +488,29 @@ private fun ServerListItem(
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     row.typeDescription,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
                     color = colorConfigType,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.width(8.dp))
+                if (row.downloadSpeed != 0L) {
+                    Text(
+                        if (row.downloadSpeed > 0L) "↓ " + row.downloadSpeed.toSpeedString() else "↓ ×",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (row.downloadSpeed > 0L) MaterialTheme.colorScheme.onSurfaceVariant else colorPingRed,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                }
+                if (row.testDelayMillis != 0L) {
+                    SignalBars(row.testDelayMillis)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Text(
                     testResult,
                     style = MaterialTheme.typography.bodySmall,

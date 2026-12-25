@@ -176,5 +176,9 @@
     <string name="toast_vpn_permission_needed">Allow the VPN first</string>
     <string name="import_confirm">Add this to your servers?</string>
     <string name="import_confirm_source">Another app or a web page asks for this. Only continue if you trust it.</string>
+    <string name="pick_fastest">Choose the fastest server</string>
+    <string name="pick_fastest_short">⚡ Fastest</string>
+    <string name="pick_fastest_done">%1$s is the fastest (%2$d ms)</string>
+    <string name="hero_ping">Ping</string>
     <string name="title_pref_speed_test_url">Address for the speed test</string>
 </resources>
