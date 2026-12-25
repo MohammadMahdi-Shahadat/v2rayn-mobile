@@ -82,6 +82,8 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.all {
             it.useJUnitPlatform()
+            // The storage objects of the app live as long as the process, and some tests replace them.
+            it.setForkEvery(1)
             // Treat Jupiter discovery warnings as failures: an invalid @Test method, such as one
             // that returns a value, would otherwise only be skipped.
             it.systemProperty("junit.platform.discovery.issue.severity.critical", "WARNING")
