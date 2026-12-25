@@ -157,6 +157,19 @@ class VpnEndToEndTest {
     }
 
     @Test
+    fun everyConnectionCarriesTraffic() {
+        addServer("again")
+        val server = MmkvManager.decodeAllServerList().first()
+        repeat(15) { round ->
+            LauncherManager.startService(context, server)
+            waitFor("traffic in round $round", 20) { "site of again" in request() }
+            // Every third time the next start comes at once, as with two quick taps.
+            LauncherManager.stopService(context)
+            if (round % 3 != 0) waitFor("the VPN to stop in round $round", 20) { "site of" !in request() }
+        }
+    }
+
+    @Test
     fun theQuickSettingsTileTurnsTheVpnOnAndOff() {
         addServer("tile")
         MmkvManager.setSelectServer(MmkvManager.decodeAllServerList().first())
