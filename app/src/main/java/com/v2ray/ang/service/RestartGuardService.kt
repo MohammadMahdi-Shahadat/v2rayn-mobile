@@ -23,7 +23,8 @@ class RestartGuardService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
-            if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_WAS_CONNECTED, false)) {
+            // The user may have pressed stop while the process was gone.
+            if (!MmkvManager.decodeSettingsBool(AppConfig.PREF_WAS_CONNECTED, false) || LauncherManager.isStopRequested()) {
                 stopSelf()
                 return START_NOT_STICKY
             }

@@ -52,6 +52,9 @@ object AppConfig {
     const val PREF_SMART_FAILOVER = "pref_smart_failover"
     const val PREF_SMART_DIRECT_FOREIGN = "pref_smart_direct_foreign"
     const val PREF_WAS_CONNECTED = "pref_was_connected"
+
+    /** The last command of the user was to disconnect. */
+    const val PREF_STOP_REQUESTED = "pref_stop_requested"
     const val PREF_LOCAL_PROXY_SECURED = "pref_local_proxy_secured"
     const val PREF_SPEED_TEST_URL = "pref_speed_test_url"
     const val EXTRA_CONNECT = "com.v2ray.ang.extra.CONNECT"

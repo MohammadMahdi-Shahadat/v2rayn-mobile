@@ -13,6 +13,7 @@ import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.contracts.ServiceControl
 import com.v2ray.ang.core.CoreServiceManager
+import com.v2ray.ang.core.LauncherManager
 import com.v2ray.ang.handler.AppLocaleManager
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.handler.NotificationManager
@@ -54,6 +55,8 @@ class CoreVpnService : VpnService(), ServiceControl {
         NotificationManager.ensureForeground()
         // A null intent means that Android restarted the service after its process was killed.
         if (intent == null) ConnectionAlerts.onServiceStart(this)
+        // Always-on: the system itself wants the connection, whatever the last command was.
+        if (intent?.action == SERVICE_INTERFACE) MmkvManager.encodeSettings(AppConfig.PREF_STOP_REQUESTED, false)
         // Android keeps an instance until its interface is gone, so a start right after a stop can
         // still arrive here. The worker then finishes the stop and starts again.
         lastStartId = startId
@@ -80,7 +83,7 @@ class CoreVpnService : VpnService(), ServiceControl {
             // The stop came while the core was starting and found nothing to stop. Its own task
             // is next in the queue and closes the interface.
             stops.get() != valid -> CoreServiceManager.stopCoreLoop()
-            !started -> stopService()
+            !started || LauncherManager.isStopRequested() -> stopService()
         }
     }
 

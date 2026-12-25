@@ -64,10 +64,16 @@ object LauncherManager {
         }
     }
 
+    /**
+     * The message only reaches a service that is already connected. One that is still on its way
+     * finds the stored request when it is done, so a quick stop is never lost.
+     */
     fun stopService(context: Context) {
-        //context.toast(R.string.toast_services_stop)
+        MmkvManager.encodeSettings(AppConfig.PREF_STOP_REQUESTED, true)
         MessageHelper.sendMsg2Service(context, AppConfig.MSG_STATE_STOP, "")
     }
+
+    fun isStopRequested(): Boolean = MmkvManager.decodeSettingsBool(AppConfig.PREF_STOP_REQUESTED, false)
 
     /** Restarts the active daemon without starting a stopped service. */
     fun restartService(context: Context) {
@@ -107,6 +113,7 @@ object LauncherManager {
         }
 
         SettingsManager.refreshRuntimeSocksPort()
+        MmkvManager.encodeSettings(AppConfig.PREF_STOP_REQUESTED, false)
 
         if (config.insecure == true && config.pinnedCA256.isNullOrEmpty()) {
             context.toastError(R.string.toast_allow_insecure_deprecated)
